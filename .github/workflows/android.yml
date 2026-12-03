@@ -13,7 +13,7 @@ name: android
 # horizon-debug, password android); a tag elsewhere publishes nothing.
 on:
   push:
-    branches: [android, starling, integration]
+    branches: [android, starling, integration, median-edge-preview7-work]
     tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened]
