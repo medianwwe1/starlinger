@@ -550,7 +550,7 @@ fn convert_fabric_jar(
         .collect();
     let package = sunrise_mod_package::Package::write_files(&manifest, &borrowed)
         .map_err(|e| format!("Could not build the converted package: {e}"))?;
-    let output = cache.join(format!("{}.converted.smod", identity.id));
+    let output = cache.join(format!("{}.converted.medimod", identity.id));
     std::fs::write(&output, package)?;
     let reports = home.join("sunrise-mod-reports");
     std::fs::create_dir_all(&reports)?;
