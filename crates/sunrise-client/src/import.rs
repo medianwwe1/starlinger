@@ -456,7 +456,10 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let carry = work.join("carry");
     let report = serde_json::to_vec_pretty(&check)
         .map_err(|e| format!("could not write the conversion report: {e}"))?;
-    fs::write(carry.join("fabric-conversion-report.json"), report)
+    let reports = places.game.join("sunrise-mod-reports");
+    fs::create_dir_all(&reports)
+        .map_err(|e| format!("could not prepare the conversion reports: {e}"))?;
+    fs::write(reports.join(format!("{}.json", identity.id)), report)
         .map_err(|e| format!("could not save the conversion report: {e}"))?;
     let destination = unique(&game_mods, &safe_name(&identity.id), "");
     fs::rename(&carry, &destination)
@@ -465,7 +468,7 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let omitted = if check.skipped.is_empty() {
         "No Java-only features were detected by the current scanner.".to_owned()
     } else {
-        format!("Not converted yet: {}. Full report is in fabric-conversion-report.json.", check.skipped.join("; "))
+        format!("Not converted yet: {}. Full report: sunrise-mod-reports/{}.json.", check.skipped.join("; "), identity.id)
     };
     Ok(Installed {
         kind: Kind::Mod,
