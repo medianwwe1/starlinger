@@ -437,6 +437,13 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         let native_shader = content_files::validate(&staged, request.kind, &name, || {
             CANCEL.load(Ordering::Relaxed)
         })?;
+        let (staged, name) = if request.kind == Kind::Mods
+            && name.to_ascii_lowercase().ends_with(".jar")
+        {
+            convert_fabric_jar(&staged, &request.cache, &request.home, &name)?
+        } else {
+            (staged, name)
+        };
         let name = if request.kind == Kind::Mods {
             format!(
                 "{}.smod",
@@ -486,6 +493,84 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
     }
     result
 }
+/// Convert a Fabric JAR into a validated Sunrise content package. Java classes are
+/// inventoried and reported; only portable data/assets are installed, never executed.
+fn convert_fabric_jar(
+    jar: &Path,
+    cache: &Path,
+    home: &Path,
+    original_name: &str,
+) -> Result<(PathBuf, String)> {
+    let identity = sunrise_port_pack::jar::read_identity(jar)?;
+    if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
+        return Err("Only Fabric JARs can be converted here".into());
+    }
+    notice(format!("Converting Fabric mod: {}", identity.name), false);
+    let work = cache.join(format!(".fabric-port-{}", identity.id));
+    if work.exists() {
+        std::fs::remove_dir_all(&work)?;
+    }
+    std::fs::create_dir_all(&work)?;
+    let check = match sunrise_port_pack::check::check(jar, &work) {
+        Ok(check) => check,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(format!("Could not convert {original_name}: {error}").into());
+        }
+    };
+    if check.verdict == sunrise_port_pack::check::Verdict::No {
+        let reason = check.summary.clone();
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(format!("No portable content found in {original_name}: {reason}").into());
+    }
+    let carry = work.join("carry");
+    let manifest = std::fs::read_to_string(carry.join("sunrise-mod.toml"))?;
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    fn collect(root: &Path, dir: &Path, entries: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+        for item in std::fs::read_dir(dir)? {
+            let item = item?;
+            let kind = item.file_type()?;
+            if kind.is_symlink() {
+                return Err("Converted package unexpectedly contains a symbolic link".into());
+            }
+            let path = item.path();
+            if kind.is_dir() {
+                collect(root, &path, entries)?;
+            } else if kind.is_file() && path.file_name().is_some_and(|n| n != "sunrise-mod.toml") {
+                let relative = path.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
+                entries.push((relative, std::fs::read(path)?));
+            }
+        }
+        Ok(())
+    }
+    collect(&carry, &carry, &mut entries)?;
+    let borrowed: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let package = sunrise_mod_package::Package::write_files(&manifest, &borrowed)
+        .map_err(|e| format!("Could not build the converted package: {e}"))?;
+    let output = cache.join(format!("{}.converted.smod", identity.id));
+    std::fs::write(&output, package)?;
+    let reports = home.join("sunrise-mod-reports");
+    std::fs::create_dir_all(&reports)?;
+    let report = serde_json::to_vec_pretty(&check)?;
+    std::fs::write(reports.join(format!("{}.json", identity.id)), report)?;
+    let summary = if check.skipped.is_empty() {
+        "All detected portable content was converted.".to_owned()
+    } else {
+        format!(
+            "Portable content converted; Java-only features still need native support: {}. See sunrise-mod-reports/{}.json",
+            check.skipped.join("; "),
+            identity.id
+        )
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    let _ = std::fs::remove_file(jar);
+    notice(summary, false);
+    Ok((output, format!("{}.smod", identity.id)))
+}
+
 /// Move a file staged in the app's cache to `target` in the game folder. The two are often on
 /// different filesystems (the cache in the app's own storage, the folder in shared storage), where
 /// a rename fails with "Cross-device link" (EXDEV, #979): then it is copied beside `target` and
