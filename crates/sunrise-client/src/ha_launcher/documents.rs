@@ -568,7 +568,7 @@ fn convert_fabric_jar(
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_file(jar);
     notice(summary, false);
-    Ok((output, format!("{}.smod", identity.id)))
+    Ok((output, format!("{}.medimod", identity.id)))
 }
 
 /// Move a file staged in the app's cache to `target` in the game folder. The two are often on
