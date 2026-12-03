@@ -505,7 +505,7 @@ fn convert_fabric_jar(
     if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
         return Err("Only Fabric JARs can be converted here".into());
     }
-    notice(format!("Converting Fabric mod: {}", identity.name), false);
+    notice(format!("Converting Fabric mod: {}", identity.id), false);
     let work = cache.join(format!(".fabric-port-{}", identity.id));
     if work.exists() {
         std::fs::remove_dir_all(&work)?;
