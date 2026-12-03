@@ -67,6 +67,12 @@ pub fn classify(path: &Path) -> (Kind, String) {
     else {
         return (Kind::Unknown, String::new());
     };
+    // Fabric jars are converted into native Sunrise content packages on Android.
+    // This is intentionally limited to Fabric metadata, not arbitrary ZIPs named .jar.
+    #[cfg(target_os = "android")]
+    if ext == "jar" && names.iter().any(|n| n == "fabric.mod.json") {
+        return (Kind::Mod, String::new());
+    }
     // A custom GPU driver (Turnip, PanVK, RADV...): `meta.json` names the driver library.
     if let Some(prefix) = crate::gpu_drivers::manifest_prefix(&names)
         && crate::gpu_drivers::read_manifest(path, &prefix).is_some()
@@ -234,6 +240,16 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             format!("World \"{title}\" added to Singleplayer")
         }
         Kind::Mod => {
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")) {
+                #[cfg(target_os = "android")]
+                {
+                    return install_fabric_jar(path, name, places);
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    return Err("Fabric JAR conversion is available in the Android launcher".into());
+                }
+            }
             let dir = places.game.join("sunrise-mods");
             fs::create_dir_all(&dir).map_err(fail)?;
             if prefix.is_empty() {
@@ -406,6 +422,59 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     let part = sibling(to, ".part");
     fs::copy(from, &part)?;
     fs::rename(&part, to)
+}
+
+/// Convert a Fabric jar's portable assets/data into a native content package.
+#[cfg(target_os = "android")]
+fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
+    let identity = sunrise_port_pack::jar::read_identity(path)
+        .map_err(|e| format!("{name} is not a valid Fabric mod: {e}"))?;
+    if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
+        return Err(format!("{name} is not a Fabric mod"));
+    }
+    let game_mods = places.game.join("sunrise-mods");
+    fs::create_dir_all(&game_mods)
+        .map_err(|e| format!("could not prepare the mods folder: {e}"))?;
+    let work_root = places.game.join(".fabric-conversion");
+    fs::create_dir_all(&work_root)
+        .map_err(|e| format!("could not prepare the conversion folder: {e}"))?;
+    let work = unique(&work_root, &safe_name(&identity.id), "");
+    fs::create_dir_all(&work)
+        .map_err(|e| format!("could not prepare the conversion workspace: {e}"))?;
+    let check = match sunrise_port_pack::check::check(path, &work) {
+        Ok(check) => check,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&work);
+            return Err(format!("could not convert {name}: {error}"));
+        }
+    };
+    if check.verdict == sunrise_port_pack::check::Verdict::No {
+        let reason = check.summary.clone();
+        let _ = fs::remove_dir_all(&work);
+        return Err(format!("{name} has no content that can currently be converted: {reason}"));
+    }
+    let carry = work.join("carry");
+    let report = serde_json::to_vec_pretty(&check)
+        .map_err(|e| format!("could not write the conversion report: {e}"))?;
+    fs::write(carry.join("fabric-conversion-report.json"), report)
+        .map_err(|e| format!("could not save the conversion report: {e}"))?;
+    let destination = unique(&game_mods, &safe_name(&identity.id), "");
+    fs::rename(&carry, &destination)
+        .map_err(|e| format!("could not install converted mod {}: {e}", identity.id))?;
+    let _ = fs::remove_dir_all(&work);
+    let omitted = if check.skipped.is_empty() {
+        "No Java-only features were detected by the current scanner.".to_owned()
+    } else {
+        format!("Not converted yet: {}. Full report is in fabric-conversion-report.json.", check.skipped.join("; "))
+    };
+    Ok(Installed {
+        kind: Kind::Mod,
+        message: format!(
+            "Fabric mod \"{}\" converted and added as native content. {}",
+            identity.id, omitted
+        ),
+        path: Some(destination),
+    })
 }
 
 /// Unpack the archive's entries under `prefix` into the new folder `to` (through `to.part`),
