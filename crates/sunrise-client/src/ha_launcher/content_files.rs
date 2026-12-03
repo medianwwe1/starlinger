@@ -64,7 +64,8 @@ pub fn validate(
         );
     }
     let file = std::fs::File::open(path)?;
-    if kind == Kind::Mods && file.metadata()?.len() > 32 << 20 {
+    let fabric_jar = kind == Kind::Mods && name.to_ascii_lowercase().ends_with(".jar");
+    if kind == Kind::Mods && !fabric_jar && file.metadata()?.len() > 32 << 20 {
         return Err("Sunrise mod exceeds 32 MiB".into());
     }
     if file.metadata()?.len() > MAX_INPUT {
@@ -102,7 +103,7 @@ pub fn validate(
         total = total
             .checked_add(entry.size())
             .ok_or("Archive size overflow")?;
-        if total > MAX_EXPANDED || kind == Kind::Mods && total > 64 << 20 {
+        if total > MAX_EXPANDED || kind == Kind::Mods && !fabric_jar && total > 64 << 20 {
             return Err("Expanded archive exceeds 512 MiB".into());
         }
         pack |= raw == "pack.mcmeta";
