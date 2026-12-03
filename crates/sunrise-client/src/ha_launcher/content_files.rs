@@ -31,7 +31,7 @@ impl Kind {
         let lower = name.to_ascii_lowercase();
         match self {
             // Starling: a Horizon package too; the import adopts it as Sunrise's.
-            Self::Mods => lower.ends_with(".smod") || lower.ends_with(".hmod") || lower.ends_with(".jar"),
+            Self::Mods => lower.ends_with(".medimod") || lower.ends_with(".smod") || lower.ends_with(".hmod") || lower.ends_with(".jar"),
             Self::Packs => lower.ends_with(".zip"),
             Self::Shaders => lower.ends_with(".zip") || lower.ends_with(".sshader"),
         }
@@ -59,7 +59,7 @@ pub fn validate(
 ) -> crate::ha_launcher::client::Result<bool> {
     if !plain_name(name) || !kind.accepts(name) {
         return Err(
-            "Choose a ZIP pack, .sshader shader pack or sandboxed .smod matching this folder"
+            "Choose a .medimod mod, Fabric .jar, ZIP pack or .sshader shader pack matching this folder"
                 .into(),
         );
     }
