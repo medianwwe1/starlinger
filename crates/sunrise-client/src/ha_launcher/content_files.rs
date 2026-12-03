@@ -31,7 +31,7 @@ impl Kind {
         let lower = name.to_ascii_lowercase();
         match self {
             // Starling: a Horizon package too; the import adopts it as Sunrise's.
-            Self::Mods => lower.ends_with(".smod") || lower.ends_with(".hmod"),
+            Self::Mods => lower.ends_with(".smod") || lower.ends_with(".hmod") || lower.ends_with(".jar"),
             Self::Packs => lower.ends_with(".zip"),
             Self::Shaders => lower.ends_with(".zip") || lower.ends_with(".sshader"),
         }
@@ -80,6 +80,7 @@ pub fn validate(
     let mut shader = false;
     let mut native_shader = false;
     let mut manifest = false;
+    let mut fabric_metadata = false;
     let mut buffer = [0u8; 65536];
     for i in 0..zip.len() {
         if cancelled() {
@@ -113,6 +114,7 @@ pub fn validate(
                     .iter()
                     .any(|ext| raw.ends_with(&format!(".{ext}")));
         manifest |= raw == "sunrise-mod.toml";
+        fabric_metadata |= raw == "fabric.mod.json";
         let expected = entry.size();
         if raw == "pack.mcmeta" && expected > 1 << 20 {
             return Err("Pack metadata is too large".into());
@@ -149,7 +151,7 @@ pub fn validate(
     if !match kind {
         Kind::Packs => pack,
         Kind::Shaders => shader,
-        Kind::Mods => manifest,
+        Kind::Mods => manifest || name.to_ascii_lowercase().ends_with(".jar") && fabric_metadata,
     } {
         return Err(format!(
             "Archive is not a {} package (required files must be at the ZIP root)",
@@ -157,7 +159,13 @@ pub fn validate(
         )
         .into());
     }
-    if kind == Kind::Mods {
+    if kind == Kind::Mods && name.to_ascii_lowercase().ends_with(".jar") {
+        let identity = sunrise_port_pack::jar::read_identity(path)
+            .map_err(|e| format!("Invalid Fabric mod: {e}"))?;
+        if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
+            return Err("Only Fabric .jar mods are supported by this importer".into());
+        }
+    } else if kind == Kind::Mods {
         // Accept both sandboxed code and upstream content-only packages. The
         // shared parser requires mod.wasm unless the manifest grants registries.
         sunrise_mod_package::Package::read(path)
