@@ -240,7 +240,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             format!("World \"{title}\" added to Singleplayer")
         }
         Kind::Mod => {
-            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")) {
+            if path.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("jar")) {
                 #[cfg(target_os = "android")]
                 {
                     return install_fabric_jar(path, name, places);
