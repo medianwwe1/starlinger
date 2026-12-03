@@ -258,6 +258,8 @@ mod tests {
         let content = b"id='test_content'\nname='Content'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n";
         std::fs::write(&path, archive(&[("sunrise-mod.toml", content)])).unwrap();
         assert!(validate(&path, Kind::Mods, "Content.smod", || false).is_ok());
+        assert!(validate(&path, Kind::Mods, "Content.medimod", || false).is_ok());
+        assert!(Kind::Mods.accepts("Median-Test.medimod"));
         let code = b"id='test_code'\nname='Code'\nversion='1'\napi='0.1'\ncapabilities=['hud']\n";
         std::fs::write(&path, archive(&[("sunrise-mod.toml", code)])).unwrap();
         assert!(validate(&path, Kind::Mods, "Code.smod", || false).is_err());
