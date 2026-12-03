@@ -324,7 +324,8 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
             && native == "sunrise-native-mods"
         {
             let _ = fs::remove_file(home.join(super::java::MODS_DIR).join(format!("{id}.smod")));
-            for other in [format!("{id}.smod"), format!("{id}.hnmod")] {
+            let _ = fs::remove_file(home.join(super::java::MODS_DIR).join(format!("{id}.medimod")));
+            for other in [format!("{id}.smod"), format!("{id}.medimod"), format!("{id}.hnmod")] {
                 let _ = fs::remove_file(home.join(native).join(other));
             }
         }
