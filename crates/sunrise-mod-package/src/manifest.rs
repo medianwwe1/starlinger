@@ -1735,7 +1735,7 @@ pub fn find(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = read
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "smod") || p.join(MANIFEST).is_file())
+        .filter(|p| p.extension().is_some_and(|e| e == "smod" || e == "medimod") || p.join(MANIFEST).is_file())
         .collect();
     found.sort();
     found
@@ -2775,6 +2775,17 @@ issues = \"http://example.org/issues\"
             .unwrap_err();
             assert!(e.contains(field), "{e}");
         }
+    }
+
+    #[test]
+    fn find_includes_branded_medimod_archives() {
+        let root = std::env::temp_dir().join(format!("sunrise-medimod-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("ruby.medimod");
+        std::fs::write(&path, Package::write_files(EXAMPLE, &[]).unwrap()).unwrap();
+        assert_eq!(find(&root), vec![path]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
