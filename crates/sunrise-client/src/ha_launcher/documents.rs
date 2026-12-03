@@ -402,6 +402,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
     }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let staged = request.cache.join(format!(".import-{stamp}.part"));
+    let cleanup_staged = staged.clone();
     let result = (|| -> Result<()> {
         let mut output = std::fs::OpenOptions::new()
             .write(true)
@@ -489,7 +490,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         Ok(())
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(staged);
+        let _ = std::fs::remove_file(cleanup_staged);
     }
     result
 }
