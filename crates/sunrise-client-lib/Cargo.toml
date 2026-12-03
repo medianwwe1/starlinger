@@ -92,6 +92,10 @@ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 # Contain recursive native item renderers before a stack overflow can abort the process.
 stacker = "0.1.25"
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Fabric JAR inventory and portable content conversion used by the Android import flow.
+sunrise-port-pack = { path = "../sunrise-port-pack" }
+
 [target.'cfg(unix)'.dependencies]
 # The server thread's CPU time per tick (`SUNRISE_SPIKES`, spans.rs).
 rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
