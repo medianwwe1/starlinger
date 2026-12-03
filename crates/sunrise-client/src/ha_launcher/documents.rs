@@ -281,7 +281,7 @@ pub fn document_result(
             let result = (|| -> Result<()> {
                 let mut env = vm.attach_current_thread()?;
                 let fallback = if pending.kind == Kind::Mods {
-                    "import.smod"
+                    "import.medimod"
                 } else {
                     "import.zip"
                 };
@@ -446,7 +446,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         };
         let name = if request.kind == Kind::Mods {
             format!(
-                "{}.smod",
+                "{}.medimod",
                 sunrise_mod_package::Package::read(&staged)?.manifest.id
             )
         } else if native_shader || name.to_ascii_lowercase().ends_with(".sshader") {
