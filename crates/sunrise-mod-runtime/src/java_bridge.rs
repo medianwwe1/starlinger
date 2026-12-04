@@ -4,7 +4,7 @@
 //! a VM adapter can exchange these messages without gaining direct access to engine memory.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{collections::{BTreeMap, BTreeSet, VecDeque}, sync::{LazyLock, Mutex}};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 const MAX_COMMAND_BYTES: usize = 1 << 20;
@@ -43,7 +43,7 @@ pub struct Registration {
     pub definition: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct EventMessage {
     pub sequence: u64,
     pub name: String,
@@ -62,6 +62,9 @@ pub enum BridgeError {
     EventTooLarge,
     EventQueueFull,
     SequenceExhausted,
+    AlreadyRunning(String),
+    HostNotFound(String),
+    RegistryPoisoned,
 }
 
 impl std::fmt::Display for BridgeError {
@@ -77,6 +80,9 @@ impl std::fmt::Display for BridgeError {
             Self::EventTooLarge => write!(f, "Java bridge event exceeds the size limit"),
             Self::EventQueueFull => write!(f, "Java bridge event queue is full"),
             Self::SequenceExhausted => write!(f, "Java bridge event sequence exhausted"),
+            Self::AlreadyRunning(id) => write!(f, "Java mod bridge already started: {id}"),
+            Self::HostNotFound(id) => write!(f, "Java mod bridge not found: {id}"),
+            Self::RegistryPoisoned => write!(f, "Java mod bridge registry is unavailable"),
         }
     }
 }
@@ -241,5 +247,72 @@ mod tests {
         host.start().unwrap();
         host.process_json(br#"{"type":"register","kind":"item","id":"example:wand","definition":{"max_stack":1}}"#).unwrap();
         assert_eq!(host.registrations().count(), 1);
+    }
+}
+
+static HOSTS: LazyLock<Mutex<BTreeMap<String, BridgeHost>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// Start one isolated bridge session for a Java mod.
+pub fn start_mod(mod_id: &str) -> Result<(), BridgeError> {
+    let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    if hosts.contains_key(mod_id) { return Err(BridgeError::AlreadyRunning(mod_id.to_owned())); }
+    let mut host = BridgeHost::new(mod_id)?;
+    host.start()?;
+    hosts.insert(mod_id.to_owned(), host);
+    Ok(())
+}
+
+/// Apply one JSON command from a Java guest to its isolated bridge session.
+pub fn command_mod(mod_id: &str, command: &[u8]) -> Result<(), BridgeError> {
+    let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    hosts.get_mut(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?.process_json(command)
+}
+
+/// Dispatch an engine event to one Java mod, respecting its subscription list.
+pub fn dispatch_mod_event(mod_id: &str, event: &str, payload: &[u8]) -> Result<bool, BridgeError> {
+    let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    hosts.get_mut(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?.dispatch(event, payload)
+}
+
+/// Take the next event delivered by the engine for the Java guest.
+pub fn poll_guest_event(mod_id: &str) -> Result<Option<EventMessage>, BridgeError> {
+    let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    Ok(hosts.get_mut(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?.poll_guest_event())
+}
+
+/// Take the next custom event emitted by the Java guest for the engine.
+pub fn poll_engine_event(mod_id: &str) -> Result<Option<EventMessage>, BridgeError> {
+    let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    Ok(hosts.get_mut(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?.poll_engine_event())
+}
+
+/// End a Java mod's bridge session and discard its transient events.
+pub fn stop_mod(mod_id: &str) -> bool {
+    HOSTS.lock().map(|mut hosts| hosts.remove(mod_id).is_some()).unwrap_or(false)
+}
+
+/// Serialize the next event for a Java-side polling wrapper.
+pub fn poll_guest_event_json(mod_id: &str) -> Result<Option<String>, BridgeError> {
+    poll_guest_event(mod_id)?.map(|event| serde_json::to_string(&event)
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn process_registry_starts_dispatches_and_stops_mod_sessions() {
+        let id = format!("bridge{}", std::process::id());
+        let _ = stop_mod(&id);
+        start_mod(&id).unwrap();
+        assert!(matches!(start_mod(&id), Err(BridgeError::AlreadyRunning(_))));
+        command_mod(&id, br#"{"type":"subscribe","event":"minecraft:tick"}"#).unwrap();
+        command_mod(&id, br#"{"type":"ready"}"#).unwrap();
+        assert!(dispatch_mod_event(&id, "minecraft:tick", b"tick").unwrap());
+        assert!(poll_guest_event(&id).unwrap().is_some());
+        assert!(stop_mod(&id));
+        assert!(matches!(poll_guest_event(&id), Err(BridgeError::HostNotFound(_))));
     }
 }
