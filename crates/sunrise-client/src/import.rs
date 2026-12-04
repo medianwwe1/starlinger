@@ -669,7 +669,8 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let destination = unique(&java_mods, &stem, ".jar");
     copy_file(path, &destination)
         .map_err(|e| format!("could not preserve Fabric mod {name}: {e}"))?;
-    let nested_directory = destination.with_file_name(format!("{stem}.libraries"));
+    let installed_stem = destination.file_stem().map(|value| value.to_string_lossy().into_owned()).unwrap_or_else(|| stem.clone());
+    let nested_directory = destination.with_file_name(format!("{installed_stem}.libraries"));
     if !metadata.jars.is_empty() {
         if let Err(error) = metadata.extract_nested_jars(path, &nested_directory) {
             let _ = fs::remove_file(&destination);
