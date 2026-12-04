@@ -37,6 +37,8 @@ pub enum Shelf {
     /// Sunrise's registry of reviewed mods.
     #[default]
     Mods,
+    /// Fabric, NeoForge and Forge mods from Modrinth, checked and ported before install.
+    JavaMods,
     /// Modrinth's resource packs.
     ResourcePacks,
     /// Modrinth's Iris and OptiFine shader packs, which the game converts. A search also finds
@@ -113,6 +115,13 @@ pub fn search(
                 )
             };
             MOD_PAGES.page(text, offset, limit, all)
+        }
+        Shelf::JavaMods => {
+            let mut query = Query::new(text, Kind::Mod);
+            query.everything = true;
+            query.offset = offset;
+            query.limit = limit;
+            Modrinth.search(&query)
         }
         Shelf::ResourcePacks => {
             let mut query = Query::new(text, Kind::ResourcePack);
