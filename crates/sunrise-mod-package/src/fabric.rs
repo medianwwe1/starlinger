@@ -228,12 +228,32 @@ pub struct Resolution {
     pub conflicts: Vec<Conflict>,
     pub cycles: Vec<Vec<String>>,
     pub duplicate_ids: Vec<String>,
+    pub incompatible_required: Vec<VersionMismatch>,
+    pub incompatible_optional: Vec<VersionMismatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionMismatch {
+    pub owner: String,
+    pub dependency: String,
+    pub requirement: String,
+    pub installed: String,
+    pub platform: bool,
 }
 
 const PLATFORM_DEPENDENCIES: [&str; 3] = ["minecraft", "java", "fabricloader"];
 
 /// Resolves the required-mod graph from already-inspected metadata, without loading bytecode.
 pub fn resolve_required(mods: &[Metadata]) -> Resolution {
+    resolve_with_platform(mods, &BTreeMap::new())
+}
+
+/// Resolves dependencies and evaluates Fabric version requirements against installed mod versions
+/// and any supplied platform versions (keys: minecraft, java, fabricloader).
+pub fn resolve_with_platform(
+    mods: &[Metadata],
+    platform_versions: &BTreeMap<String, String>,
+) -> Resolution {
     let mut result = Resolution::default();
     let mut by_id = HashMap::new();
     for (index, metadata) in mods.iter().enumerate() {
@@ -244,9 +264,24 @@ pub fn resolve_required(mods: &[Metadata]) -> Resolution {
     let installed: HashSet<&str> = by_id.keys().copied().collect();
     for metadata in mods {
         for (dependency, requirement) in &metadata.depends {
-            if !PLATFORM_DEPENDENCIES.contains(&dependency.as_str())
-                && !installed.contains(dependency.as_str())
-            {
+            if let Some(version) = platform_versions.get(dependency) {
+                if !requirement_matches(version, requirement) {
+                    result.incompatible_required.push(VersionMismatch {
+                        owner: metadata.id.clone(), dependency: dependency.clone(),
+                        requirement: requirement.to_string(), installed: version.clone(), platform: true,
+                    });
+                }
+            } else if PLATFORM_DEPENDENCIES.contains(&dependency.as_str()) {
+                continue;
+            } else if let Some(&index) = by_id.get(dependency.as_str()) {
+                let version = &mods[index].version;
+                if !requirement_matches(version, requirement) {
+                    result.incompatible_required.push(VersionMismatch {
+                        owner: metadata.id.clone(), dependency: dependency.clone(),
+                        requirement: requirement.to_string(), installed: version.clone(), platform: false,
+                    });
+                }
+            } else {
                 result.missing_required.push(MissingDependency {
                     owner: metadata.id.clone(),
                     dependency: dependency.clone(),
@@ -255,9 +290,18 @@ pub fn resolve_required(mods: &[Metadata]) -> Resolution {
             }
         }
         for (dependency, requirement) in metadata.recommends.iter().chain(metadata.suggests.iter()) {
-            if !PLATFORM_DEPENDENCIES.contains(&dependency.as_str())
-                && !installed.contains(dependency.as_str())
-            {
+            let installed_version = platform_versions.get(dependency).cloned().or_else(|| {
+                by_id.get(dependency.as_str()).map(|&index| mods[index].version.clone())
+            });
+            if let Some(version) = installed_version {
+                if !requirement_matches(&version, requirement) {
+                    result.incompatible_optional.push(VersionMismatch {
+                        owner: metadata.id.clone(), dependency: dependency.clone(),
+                        requirement: requirement.to_string(), installed: version,
+                        platform: PLATFORM_DEPENDENCIES.contains(&dependency.as_str()),
+                    });
+                }
+            } else if !PLATFORM_DEPENDENCIES.contains(&dependency.as_str()) {
                 result.missing_optional.push(MissingDependency {
                     owner: metadata.id.clone(),
                     dependency: dependency.clone(),
@@ -329,9 +373,49 @@ pub fn resolve_required(mods: &[Metadata]) -> Resolution {
     result.missing_required.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
     result.missing_optional.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
     result.conflicts.sort_by(|a, b| (&a.owner, &a.dependency, a.relation).cmp(&(&b.owner, &b.dependency, b.relation)));
+    result.incompatible_required.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
+    result.incompatible_optional.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
     result.duplicate_ids.sort();
     result.duplicate_ids.dedup();
     result
+}
+
+/// Checks one Fabric dependency declaration. Arrays are alternatives; a string is a
+/// semver requirement, with exact-string fallback for non-semver mod versions.
+pub fn requirement_matches(installed: &str, requirement: &Value) -> bool {
+    match requirement {
+        Value::Array(alternatives) => alternatives.iter().any(|candidate| requirement_matches(installed, candidate)),
+        Value::String(spec) if spec.trim() == "*" => true,
+        Value::String(spec) => {
+            let Some(version) = parse_version(installed) else { return installed == spec; };
+            if let Ok(requirement) = semver::VersionReq::parse(spec) {
+                requirement.matches(&version)
+            } else {
+                installed == spec
+            }
+        }
+        _ => false,
+    }
+}
+
+fn parse_version(input: &str) -> Option<semver::Version> {
+    let input = input.trim().strip_prefix('v').unwrap_or(input.trim());
+    if let Ok(version) = semver::Version::parse(input) {
+        return Some(version);
+    }
+    let split = input.find(['-', '+']).unwrap_or(input.len());
+    let core = &input[..split];
+    let suffix = &input[split..];
+    let pieces: Vec<&str> = core.split('.').collect();
+    if pieces.is_empty() || pieces.len() > 3 || pieces.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let mut normalized = pieces.join(".");
+    while normalized.split('.').count() < 3 {
+        normalized.push_str(".0");
+    }
+    normalized.push_str(suffix);
+    semver::Version::parse(&normalized).ok()
 }
 
 fn valid_requirement(value: &Value) -> bool {
@@ -431,6 +515,27 @@ mod tests {
         let cyclic = resolve_required(&[a, b]);
         assert_eq!(cyclic.cycles.len(), 1);
         assert_eq!(cyclic.cycles[0], ["example_mod", "second", "example_mod"]);
+    }
+
+    #[test]
+    fn checks_dependency_version_ranges_and_platform_versions() {
+        assert!(requirement_matches("1.21.4", &Value::String(">=1.21".into())));
+        assert!(!requirement_matches("1.20.1", &Value::String(">=1.21".into())));
+        assert!(requirement_matches("1.20.1", &Value::Array(vec![
+            Value::String(">=1.20".into()), Value::String(">=1.21".into())
+        ])));
+        let mut mod_a = Metadata::parse(METADATA_JSON).unwrap();
+        mod_a.depends = BTreeMap::from([
+            ("minecraft".into(), Value::String(">=1.22".into())),
+            ("library".into(), Value::String("^2.0".into())),
+        ]);
+        let mut library = mod_a.clone();
+        library.id = "library".into();
+        library.version = "1.5.0".into();
+        let platform = BTreeMap::from([("minecraft".into(), "1.21.4".into())]);
+        let result = resolve_with_platform(&[mod_a, library], &platform);
+        assert_eq!(result.incompatible_required.len(), 2);
+        assert!(result.incompatible_required.iter().any(|v| v.platform));
     }
 
     #[test]
