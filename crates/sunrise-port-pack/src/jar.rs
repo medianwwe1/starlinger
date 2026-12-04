@@ -125,7 +125,7 @@ pub fn inspect_code(path: &Path) -> Result<crate::classes::Code, String> {
         entry.take(MAX_CLASS_BYTES + 1).read_to_end(&mut bytes)
             .map_err(|e| format!("{}: class {}: {e}", path.display(), entry_name))?;
         if bytes.len() as u64 > MAX_CLASS_BYTES {
-            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry.name()));
+            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry_name));
         }
         if let Some(parsed) = crate::classes::parse(&bytes) {
             classes.insert(parsed.name, bytes);
