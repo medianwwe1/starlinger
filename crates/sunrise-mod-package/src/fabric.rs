@@ -125,6 +125,9 @@ impl Metadata {
         entry.take(MAX_METADATA + 1)
             .read_to_string(&mut text)
             .map_err(|e| format!("{METADATA}: {e}"))?;
+        if text.len() as u64 > MAX_METADATA {
+            return Err(format!("{METADATA}: exceeds the metadata size limit"));
+        }
         Ok(text)
     }
 
