@@ -427,10 +427,14 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 /// Convert a Fabric jar's portable assets/data into a native content package.
 #[cfg(target_os = "android")]
 fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
+    let raw_metadata = sunrise_mod_package::fabric::Metadata::read_json_from_jar(path)
+        .map_err(|e| format!("{name} is not a valid Fabric mod: {e}"))?;
+    let metadata = sunrise_mod_package::fabric::Metadata::parse(&raw_metadata)
+        .map_err(|e| format!("{name} has invalid Fabric metadata: {e}"))?;
     let identity = sunrise_port_pack::jar::read_identity(path)
         .map_err(|e| format!("{name} is not a valid Fabric mod: {e}"))?;
-    if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
-        return Err(format!("{name} is not a Fabric mod"));
+    if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric || identity.id != metadata.id {
+        return Err(format!("{name} has inconsistent Fabric mod identity"));
     }
 
     // Keep the original bytecode intact. The conversion pipeline only carries selected
@@ -450,12 +454,20 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let destination = unique(&java_mods, &stem, ".jar");
     copy_file(path, &destination)
         .map_err(|e| format!("could not preserve Fabric mod {name}: {e}"))?;
+    // Keep the validated Fabric metadata beside the untouched JAR for dependency resolution
+    // and the future bytecode host. This is an inspection record, not proof the mod can run.
+    let metadata_path = destination.with_extension("fabric.json");
+    if let Err(error) = fs::write(&metadata_path, raw_metadata.as_bytes()) {
+        let _ = fs::remove_file(&destination);
+        return Err(format!("could not save metadata for {name}: {error}"));
+    }
 
+    let entrypoint_count: usize = metadata.entrypoints.values().map(Vec::len).sum();
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Java Fabric mod \"{}\" imported and preserved in java-mods. Java mod execution is not enabled in this build yet.",
-            identity.id
+            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s) recorded. Original JAR and fabric.json saved in java-mods; Java mod execution is not enabled in this build yet.",
+            metadata.id
         ),
         path: Some(destination),
     })
