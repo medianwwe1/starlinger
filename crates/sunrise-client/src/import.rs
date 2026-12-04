@@ -579,6 +579,12 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric || identity.id != metadata.id {
         return Err(format!("{name} has inconsistent Fabric mod identity"));
     }
+    let mixin_configs = sunrise_mod_package::fabric_transform::read_mixin_configs(path, &metadata.mixins)
+        .map_err(|e| format!("{name} has invalid Mixin configuration: {e}"))?;
+    let access_widener = metadata.access_widener.as_deref()
+        .map(|path| sunrise_mod_package::fabric_transform::read_access_widener(path, path))
+        .transpose()
+        .map_err(|e| format!("{name} has invalid access widener: {e}"))?;
 
     // Keep the original bytecode intact. The conversion pipeline only carries selected
     // data/assets and cannot execute arbitrary Java entrypoints.
@@ -646,10 +652,12 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     }
     let dependency_note = if notes.is_empty() { String::new() } else { format!(" {}", notes.join(". ") + ".") };
     let entrypoint_count: usize = metadata.entrypoints.values().map(Vec::len).sum();
+    let mixin_count: usize = mixin_configs.iter().map(|config| config.common.len() + config.client.len() + config.server.len()).sum();
+    let access_rule_count = access_widener.as_ref().map_or(0, |widener| widener.entries.len());
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s) recorded.{dependency_note} Original JAR and fabric.json saved in java-mods; Java mod execution is not enabled in this build yet.",
+            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s), {mixin_count} Mixin class(es), and {access_rule_count} access-widener rule(s) inspected.{dependency_note} Original JAR and fabric.json saved in java-mods; transformations are recorded, not applied, and Java execution is not enabled yet.",
             metadata.id
         ),
         path: Some(destination),
