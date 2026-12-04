@@ -477,4 +477,3 @@ mod tests {
         );
         assert!(Manifest::parse(&duplicate).unwrap_err().contains("duplicate file path"));
     }
-}}
