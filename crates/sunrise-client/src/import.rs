@@ -893,6 +893,28 @@ mod tests {
     }
 
     #[test]
+    fn lists_and_removes_only_valid_modrinth_profiles() {
+        let dir = scratch("profiles");
+        let root = dir.join("java-modpacks");
+        let profile = root.join("cozy");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("modrinth.index.json"), br#"{
+            "formatVersion":1,"game":"minecraft","versionId":"cozy","name":"Cozy Pack",
+            "summary":"A test profile","files":[],"dependencies":{"minecraft":"26.3"}
+        }"#).unwrap();
+        fs::create_dir_all(root.join("not-a-profile")).unwrap();
+        let profiles = list_modpack_profiles(&dir).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].id, "cozy");
+        assert_eq!(profiles[0].name, "Cozy Pack");
+        assert_eq!(profiles[0].minecraft_version, "26.3");
+        assert!(remove_modpack_profile(&dir, "../cozy").is_err());
+        remove_modpack_profile(&dir, "cozy").unwrap();
+        assert!(!profile.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn archives_are_told_apart_by_what_they_hold() {
         let dir = scratch("classify");
         let cases: &[(&str, &[(&str, &[u8])], Kind, &str)] = &[
