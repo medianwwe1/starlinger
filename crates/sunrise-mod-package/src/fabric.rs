@@ -3,7 +3,7 @@
 //! Reading metadata is not Java execution. This module never loads classes or invokes mod code.
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, path::Path};
+use std::{collections::{BTreeMap, HashMap, HashSet}, io::Read, path::Path};
 
 pub const METADATA: &str = "fabric.mod.json";
 const MAX_METADATA: u64 = 1 << 20;
@@ -138,6 +138,139 @@ impl Metadata {
     }
 }
 
+/// A required Fabric dependency that is not present in the inspected mod set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingDependency {
+    pub owner: String,
+    pub dependency: String,
+    pub requirement: String,
+}
+
+/// A declared conflict or break against another installed mod.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    pub owner: String,
+    pub dependency: String,
+    pub relation: &'static str,
+}
+
+/// Metadata-only dependency result. Version ranges are retained in each missing row but are not
+/// evaluated here; Minecraft, Java and Fabric Loader are platform dependencies, not mod JARs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resolution {
+    /// Mod IDs in dependency-first order (cycles are reported separately).
+    pub order: Vec<String>,
+    pub missing_required: Vec<MissingDependency>,
+    pub missing_optional: Vec<MissingDependency>,
+    pub conflicts: Vec<Conflict>,
+    pub cycles: Vec<Vec<String>>,
+    pub duplicate_ids: Vec<String>,
+}
+
+const PLATFORM_DEPENDENCIES: [&str; 3] = ["minecraft", "java", "fabricloader"];
+
+/// Resolves the required-mod graph from already-inspected metadata, without loading bytecode.
+pub fn resolve_required(mods: &[Metadata]) -> Resolution {
+    let mut result = Resolution::default();
+    let mut by_id = HashMap::new();
+    for (index, metadata) in mods.iter().enumerate() {
+        if by_id.insert(metadata.id.as_str(), index).is_some() {
+            result.duplicate_ids.push(metadata.id.clone());
+        }
+    }
+    let installed: HashSet<&str> = by_id.keys().copied().collect();
+    for metadata in mods {
+        for (dependency, requirement) in &metadata.depends {
+            if !PLATFORM_DEPENDENCIES.contains(&dependency.as_str())
+                && !installed.contains(dependency.as_str())
+            {
+                result.missing_required.push(MissingDependency {
+                    owner: metadata.id.clone(),
+                    dependency: dependency.clone(),
+                    requirement: requirement.to_string(),
+                });
+            }
+        }
+        for (dependency, requirement) in metadata.recommends.iter().chain(metadata.suggests.iter()) {
+            if !PLATFORM_DEPENDENCIES.contains(&dependency.as_str())
+                && !installed.contains(dependency.as_str())
+            {
+                result.missing_optional.push(MissingDependency {
+                    owner: metadata.id.clone(),
+                    dependency: dependency.clone(),
+                    requirement: requirement.to_string(),
+                });
+            }
+        }
+        for (relation, declarations) in [
+            ("conflicts", &metadata.conflicts),
+            ("breaks", &metadata.breaks),
+        ] {
+            for dependency in declarations.keys() {
+                if installed.contains(dependency.as_str()) {
+                    result.conflicts.push(Conflict {
+                        owner: metadata.id.clone(),
+                        dependency: dependency.clone(),
+                        relation,
+                    });
+                }
+            }
+        }
+    }
+
+    fn visit(
+        index: usize,
+        mods: &[Metadata],
+        by_id: &HashMap<&str, usize>,
+        state: &mut [u8],
+        stack: &mut Vec<usize>,
+        order: &mut Vec<String>,
+        cycles: &mut Vec<Vec<String>>,
+    ) {
+        if state[index] == 2 {
+            return;
+        }
+        if state[index] == 1 {
+            if let Some(start) = stack.iter().position(|&at| at == index) {
+                let mut cycle: Vec<String> = stack[start..]
+                    .iter()
+                    .map(|&at| mods[at].id.clone())
+                    .collect();
+                cycle.push(mods[index].id.clone());
+                if !cycles.contains(&cycle) {
+                    cycles.push(cycle);
+                }
+            }
+            return;
+        }
+        state[index] = 1;
+        stack.push(index);
+        for dependency in mods[index].depends.keys() {
+            if PLATFORM_DEPENDENCIES.contains(&dependency.as_str()) {
+                continue;
+            }
+            if let Some(&needed) = by_id.get(dependency.as_str()) {
+                visit(needed, mods, by_id, state, stack, order, cycles);
+            }
+        }
+        stack.pop();
+        state[index] = 2;
+        order.push(mods[index].id.clone());
+    }
+
+    let mut state = vec![0; mods.len()];
+    let mut stack = Vec::new();
+    for index in 0..mods.len() {
+        visit(index, mods, &by_id, &mut state, &mut stack, &mut result.order, &mut result.cycles);
+    }
+    result.missing_required.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
+    result.missing_optional.sort_by(|a, b| (&a.owner, &a.dependency).cmp(&(&b.owner, &b.dependency)));
+    result.conflicts.sort_by(|a, b| (&a.owner, &a.dependency, a.relation).cmp(&(&b.owner, &b.dependency, b.relation)));
+    result.duplicate_ids.sort();
+    result.duplicate_ids.dedup();
+    result
+}
+
 fn valid_requirement(value: &Value) -> bool {
     match value {
         Value::String(text) => !text.trim().is_empty(),
@@ -206,6 +339,35 @@ mod tests {
             "META-INF/jars/../../outside.jar",
         );
         assert!(Metadata::parse(&invalid_jar).is_err());
+    }
+
+    #[test]
+    fn resolves_dependency_order_and_reports_missing_conflicts_and_cycles() {
+        let base = Metadata::parse(METADATA_JSON).unwrap();
+        let mut dependent = base.clone();
+        dependent.id = "dependent".into();
+        dependent.depends = BTreeMap::from([
+            ("example_mod".into(), Value::String(">=1.0".into())),
+            ("missing_lib".into(), Value::String("*".into())),
+            ("minecraft".into(), Value::String("26.3".into())),
+        ]);
+        dependent.conflicts = BTreeMap::from([
+            ("example_mod".into(), Value::String("*".into())),
+        ]);
+        let resolution = resolve_required(&[dependent, base]);
+        assert_eq!(resolution.order, ["example_mod", "dependent"]);
+        assert_eq!(resolution.missing_required.len(), 1);
+        assert_eq!(resolution.missing_required[0].dependency, "missing_lib");
+        assert_eq!(resolution.conflicts[0].relation, "conflicts");
+
+        let mut a = Metadata::parse(METADATA_JSON).unwrap();
+        let mut b = a.clone();
+        a.depends = BTreeMap::from([("second".into(), Value::String("*".into()))]);
+        b.id = "second".into();
+        b.depends = BTreeMap::from([("example_mod".into(), Value::String("*".into()))]);
+        let cyclic = resolve_required(&[a, b]);
+        assert_eq!(cyclic.cycles.len(), 1);
+        assert_eq!(cyclic.cycles[0], ["example_mod", "second", "example_mod"]);
     }
 
     #[test]
