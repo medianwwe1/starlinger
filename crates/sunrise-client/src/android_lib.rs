@@ -306,8 +306,11 @@ extern "system" fn Java_io_github_juanluci_starling_JavaModBridge_nativePollEven
     match result {
         Ok(Some(event)) => env.new_string(event).map_or(std::ptr::null_mut(), |value| value.into_raw()),
         Ok(None) => std::ptr::null_mut(),
-        Err(error) => env.new_string(format!(r#"{{"error":{}}}"#, serde_json::to_string(&error).unwrap_or_else(|_| "\\"bridge error\\"".into())))
-            .map_or(std::ptr::null_mut(), |value| value.into_raw()),
+        Err(error) => {
+            let encoded = serde_json::to_string(&error).unwrap_or_else(|_| "null".to_owned());
+            env.new_string(format!(r#"{{"error":{encoded}}}"#))
+                .map_or(std::ptr::null_mut(), |value| value.into_raw())
+        },
     }
 }
 
