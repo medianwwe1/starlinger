@@ -120,9 +120,10 @@ pub fn inspect_code(path: &Path) -> Result<crate::classes::Code, String> {
         if total > MAX_TOTAL_BYTES {
             return Err(format!("{}: class files exceed the total inspection limit", path.display()));
         }
+        let entry_name = entry.name().to_owned();
         let mut bytes = Vec::with_capacity(entry.size() as usize);
         entry.take(MAX_CLASS_BYTES + 1).read_to_end(&mut bytes)
-            .map_err(|e| format!("{}: class {}: {e}", path.display(), entry.name()))?;
+            .map_err(|e| format!("{}: class {}: {e}", path.display(), entry_name))?;
         if bytes.len() as u64 > MAX_CLASS_BYTES {
             return Err(format!("{}: class {} exceeds the size limit", path.display(), entry.name()));
         }
