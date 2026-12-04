@@ -91,6 +91,48 @@ pub fn read(path: &Path) -> Result<JarInfo, String> {
     read_inner(path, false).map(|(info, _)| info)
 }
 
+/// Inspects the mod's own Java classes for the code features they extend or reference.
+/// This is static analysis only: it never loads or executes bytecode.
+pub fn inspect_code(path: &Path) -> Result<crate::classes::Code, String> {
+    use std::collections::BTreeMap;
+    use std::io::Read;
+
+    const MAX_CLASSES: usize = 100_000;
+    const MAX_CLASS_BYTES: u64 = 16 << 20;
+    const MAX_TOTAL_BYTES: u64 = 256 << 20;
+
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut classes = BTreeMap::<String, Vec<u8>>::new();
+    let mut total = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("{}: {e}", path.display()))?;
+        if entry.is_dir() || !entry.name().ends_with(".class") {
+            continue;
+        }
+        if classes.len() >= MAX_CLASSES {
+            return Err(format!("{}: too many class files", path.display()));
+        }
+        if entry.size() > MAX_CLASS_BYTES {
+            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry.name()));
+        }
+        total = total.checked_add(entry.size()).ok_or_else(|| format!("{}: class data size overflow", path.display()))?;
+        if total > MAX_TOTAL_BYTES {
+            return Err(format!("{}: class files exceed the total inspection limit", path.display()));
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.take(MAX_CLASS_BYTES + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("{}: class {}: {e}", path.display(), entry.name()))?;
+        if bytes.len() as u64 > MAX_CLASS_BYTES {
+            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry.name()));
+        }
+        if let Some(parsed) = crate::classes::parse(&bytes) {
+            classes.insert(parsed.name, bytes);
+        }
+    }
+    Ok(crate::classes::census(classes.values().map(Vec::as_slice)))
+}
+
 fn read_inner(path: &Path, strict: bool) -> Result<(JarInfo, Option<JarLoader>), String> {
     let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut zip = zip_intake::open(file).map_err(|e| format!("{}: {e}", path.display()))?;
