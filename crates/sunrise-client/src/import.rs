@@ -605,11 +605,40 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
         return Err(format!("could not save metadata for {name}: {error}"));
     }
 
+    let mut inspected = Vec::new();
+    if let Ok(entries) = fs::read_dir(&java_mods) {
+        for entry in entries.flatten() {
+            let sidecar = entry.path();
+            if sidecar.extension().is_some_and(|ext| ext == "json")
+                && sidecar.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".fabric.json"))
+                && let Ok(text) = fs::read_to_string(sidecar)
+                && let Ok(found) = sunrise_mod_package::fabric::Metadata::parse(&text)
+            {
+                inspected.push(found);
+            }
+        }
+    }
+    let resolution = sunrise_mod_package::fabric::resolve_required(&inspected);
+    let missing: Vec<&str> = resolution.missing_required.iter()
+        .filter(|issue| issue.owner == metadata.id)
+        .map(|issue| issue.dependency.as_str())
+        .collect();
+    let conflicts: Vec<&str> = resolution.conflicts.iter()
+        .filter(|issue| issue.owner == metadata.id)
+        .map(|issue| issue.dependency.as_str())
+        .collect();
+    let dependency_note = if !missing.is_empty() {
+        format!(" Missing required mods: {} (version ranges are recorded but not checked).", missing.join(", "))
+    } else if !conflicts.is_empty() {
+        format!(" Declares conflicts with installed mods: {}.", conflicts.join(", "))
+    } else {
+        String::new()
+    };
     let entrypoint_count: usize = metadata.entrypoints.values().map(Vec::len).sum();
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s) recorded. Original JAR and fabric.json saved in java-mods; Java mod execution is not enabled in this build yet.",
+            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s) recorded.{dependency_note} Original JAR and fabric.json saved in java-mods; Java mod execution is not enabled in this build yet.",
             metadata.id
         ),
         path: Some(destination),
