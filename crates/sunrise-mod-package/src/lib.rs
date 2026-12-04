@@ -34,7 +34,9 @@ pub mod locks;
 pub mod manifest;
 pub mod mixins_tool;
 pub mod mod_list;
-pub mod modpack;\n/// Modrinth .mrpack manifest and archive validation.\npub mod mrpack;
+pub mod modpack;
+/// Modrinth .mrpack manifest and archive validation.
+pub mod mrpack;
 pub mod native_route;
 #[cfg(feature = "runtime-process")]
 pub mod output;
