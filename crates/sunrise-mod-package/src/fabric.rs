@@ -3,7 +3,7 @@
 //! Reading metadata is not Java execution. This module never loads classes or invokes mod code.
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::{BTreeMap, HashMap, HashSet}, io::Read, path::Path};
+use std::{collections::{BTreeMap, HashMap, HashSet}, io::Read, path::{Path, PathBuf}};
 
 pub const METADATA: &str = "fabric.mod.json";
 const MAX_METADATA: u64 = 1 << 20;
@@ -134,6 +134,66 @@ impl Metadata {
     /// Parses JAR metadata without loading or executing any class.
     pub fn from_jar(path: &Path) -> Result<Self, String> {
         Self::parse(&Self::read_json_from_jar(path)?)
+    }
+
+    /// Extracts Fabric's declared nested library JARs into a dedicated directory.
+    ///
+    /// The caller must provide a fresh destination directory. Each path is validated from
+    /// metadata, archive entries are size-bounded, and no existing destination file is replaced.
+    pub fn extract_nested_jars(&self, jar_path: &Path, destination: &Path) -> Result<Vec<PathBuf>, String> {
+        const MAX_NESTED_COUNT: usize = 128;
+        const MAX_NESTED_FILE: u64 = 64 << 20;
+        const MAX_NESTED_TOTAL: u64 = 256 << 20;
+
+        if self.jars.len() > MAX_NESTED_COUNT {
+            return Err(format!("{METADATA}: too many nested JAR declarations"));
+        }
+        if destination.exists() {
+            return Err(format!("{} already exists; nested JAR extraction requires a fresh directory", destination.display()));
+        }
+        std::fs::create_dir_all(destination)
+            .map_err(|e| format!("{}: {e}", destination.display()))?;
+        let result = (|| {
+            let file = std::fs::File::open(jar_path)
+                .map_err(|e| format!("{}: {e}", jar_path.display()))?;
+            let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+            let mut total = 0u64;
+            let mut extracted = Vec::with_capacity(self.jars.len());
+            let mut seen = HashSet::new();
+            for nested in &self.jars {
+                validate_jar_path(&nested.file)?;
+                if !seen.insert(nested.file.as_str()) {
+                    return Err(format!("{METADATA}: duplicate nested JAR path {:?}", nested.file));
+                }
+                let mut entry = archive.by_name(&nested.file)
+                    .map_err(|_| format!("{METADATA}: nested JAR {} is missing", nested.file))?;
+                if entry.size() > MAX_NESTED_FILE {
+                    return Err(format!("{METADATA}: nested JAR {} exceeds the size limit", nested.file));
+                }
+                total = total.checked_add(entry.size())
+                    .ok_or_else(|| format!("{METADATA}: nested JAR size overflow"))?;
+                if total > MAX_NESTED_TOTAL {
+                    return Err(format!("{METADATA}: nested JARs exceed the total size limit"));
+                }
+                let relative = Path::new(&nested.file);
+                let output = destination.join(relative);
+                let parent = output.parent().ok_or_else(|| format!("invalid nested JAR path {}", nested.file))?;
+                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                let mut target = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&output)
+                    .map_err(|e| format!("{}: {e}", output.display()))?;
+                std::io::copy(&mut entry, &mut target)
+                    .map_err(|e| format!("{}: {e}", output.display()))?;
+                extracted.push(output);
+            }
+            Ok(extracted)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(destination);
+        }
+        result
     }
 
     pub fn required_dependencies(&self) -> impl Iterator<Item = (&str, &Value)> {
@@ -371,6 +431,31 @@ mod tests {
         let cyclic = resolve_required(&[a, b]);
         assert_eq!(cyclic.cycles.len(), 1);
         assert_eq!(cyclic.cycles[0], ["example_mod", "second", "example_mod"]);
+    }
+
+    #[test]
+    fn extracts_only_declared_nested_jars_and_refuses_existing_destination() {
+        let dir = std::env::temp_dir().join(format!("fabric-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar_path = dir.join("parent.jar");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar_path).unwrap());
+        zip.start_file(METADATA, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(METADATA_JSON.as_bytes()).unwrap();
+        zip.start_file("META-INF/jars/library.jar", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"nested jar bytes").unwrap();
+        zip.start_file("unlisted.jar", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"must not extract").unwrap();
+        zip.finish().unwrap();
+
+        let metadata = Metadata::from_jar(&jar_path).unwrap();
+        let destination = dir.join("nested");
+        let extracted = metadata.extract_nested_jars(&jar_path, &destination).unwrap();
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(std::fs::read(&extracted[0]).unwrap(), b"nested jar bytes");
+        assert!(!destination.join("unlisted.jar").exists());
+        assert!(metadata.extract_nested_jars(&jar_path, &destination).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
