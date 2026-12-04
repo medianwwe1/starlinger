@@ -442,6 +442,72 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Convert a Fabric jar's portable assets/data into a native content package.
 
+/// One installed Modrinth Java-mod profile. Profiles are stored separately from the active
+/// Rust game directory and are not launchable until a Java/Fabric runtime is available.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModpackProfile {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub minecraft_version: String,
+    pub mod_count: usize,
+    pub directory: PathBuf,
+}
+
+/// Lists valid installed Modrinth profiles under <game_dir>/java-modpacks.
+pub fn list_modpack_profiles(game_dir: &Path) -> io::Result<Vec<ModpackProfile>> {
+    let root = game_dir.join("java-modpacks");
+    let entries = match fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut profiles = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let manifest_path = path.join("modrinth.index.json");
+        let text = match fs::read_to_string(&manifest_path) {
+            Ok(text) => text,
+            Err(_) => continue,
+        };
+        let manifest = match sunrise_mod_package::mrpack::Manifest::parse(&text) {
+            Ok(manifest) => manifest,
+            Err(_) => continue,
+        };
+        profiles.push(ModpackProfile {
+            id: entry.file_name().to_string_lossy().into_owned(),
+            name: manifest.name,
+            summary: manifest.summary,
+            minecraft_version: manifest.dependencies.get("minecraft").cloned().unwrap_or_default(),
+            mod_count: manifest.files.len(),
+            directory: path,
+        });
+    }
+    profiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+    Ok(profiles)
+}
+
+/// Removes only a validated, real profile directory under <game_dir>/java-modpacks.
+pub fn remove_modpack_profile(game_dir: &Path, id: &str) -> io::Result<()> {
+    if id.is_empty() || id.len() > 96
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid modpack profile id"));
+    }
+    let root = game_dir.join("java-modpacks");
+    let target = root.join(id);
+    let metadata = fs::symlink_metadata(&target)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "profile path is not a real directory"));
+    }
+    fs::remove_dir_all(target)
+}
+
 /// Downloads a Modrinth pack into a separate Java-mod profile. The original manifest and all
 /// verified JARs stay intact; the profile is inert until a Java/Fabric runtime is available.
 #[cfg(target_os = "android")]
