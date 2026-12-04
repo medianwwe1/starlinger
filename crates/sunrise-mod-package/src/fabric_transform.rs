@@ -153,7 +153,7 @@ pub fn parse_access_widener(text: &str) -> Result<AccessWidener, String> {
         let access = fields[0];
         let target = fields[1];
         let class = fields[2];
-        if !matches!(access, "accessible" | "extendable" | "mutable")
+        if !matches!(access, "accessible" | "extendable" | "mutable" | "transitive-accessible" | "transitive-extendable" | "transitive-mutable")
             || !matches!(target, "class" | "method" | "field")
             || !valid_internal_name(class)
         {
