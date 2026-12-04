@@ -22,6 +22,8 @@ pub enum Kind {
     ShaderPack,
     World,
     Mod,
+    /// A Modrinth Java modpack imported into its own isolated profile.
+    Modpack,
     /// A native mod (`sunrise-native.json`): for `sunrise-native-mods/`, compiled from there.
     NativeMod,
     /// A custom GPU driver package (`meta.json`): for `gpu-drivers/`, loaded at the next
@@ -67,6 +69,10 @@ pub fn classify(path: &Path) -> (Kind, String) {
     else {
         return (Kind::Unknown, String::new());
     };
+    // Modrinth packs are profiles, not ordinary ZIP/resource-pack imports.
+    if ext == "mrpack" && names.iter().any(|n| n == sunrise_mod_package::mrpack::MANIFEST) {
+        return (Kind::Modpack, String::new());
+    }
     // Fabric jars are converted into native Sunrise content packages on Android.
     // This is intentionally limited to Fabric metadata, not arbitrary ZIPs named .jar.
     #[cfg(target_os = "android")]
@@ -210,6 +216,16 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
     let fail = |e: io::Error| format!("could not import {name}: {e}");
     let mut made = None;
     let message = match kind {
+        Kind::Modpack => {
+            #[cfg(target_os = "android")]
+            {
+                return install_mrpack(path, name, places);
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                return Err("Modrinth pack profile import is available in the Android launcher".into());
+            }
+        }
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => {
             let (folder, what) = match kind {
                 Kind::ResourcePack => ("resourcepacks", "Resource pack"),
@@ -425,6 +441,130 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Convert a Fabric jar's portable assets/data into a native content package.
+
+/// Downloads a Modrinth pack into a separate Java-mod profile. The original manifest and all
+/// verified JARs stay intact; the profile is inert until a Java/Fabric runtime is available.
+#[cfg(target_os = "android")]
+fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
+    use crate::ha_launcher::browser::{download, FileRef};
+    use sunrise_mod_package::mrpack::Modpack;
+
+    let pack = Modpack::read(path).map_err(|e| format!("{name} is not a valid Modrinth pack: {e}"))?;
+    let root = places.game.join("java-modpacks");
+    fs::create_dir_all(&root).map_err(|e| format!("could not prepare modpack profiles: {e}"))?;
+    let profile_id = safe_name(&pack.manifest.version_id);
+    let target = root.join(&profile_id);
+    if let Ok(meta) = fs::symlink_metadata(&target)
+        && (!meta.is_dir() || meta.file_type().is_symlink())
+    {
+        return Err(format!("{} already exists and is not a profile folder", target.display()));
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let staging = root.join(format!(".{profile_id}.importing-{}-{nonce}", std::process::id()));
+    let backup = root.join(format!(".{profile_id}.backup-{}-{nonce}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir(&staging).map_err(|e| format!("could not stage modpack profile: {e}"))?;
+
+    let result = (|| {
+        for (index, file) in pack.manifest.files.iter().enumerate() {
+            if file.env.as_ref().and_then(|env| env.client.as_deref()) == Some("unsupported") {
+                continue;
+            }
+            let relative = Path::new(&file.path);
+            let filename = relative.file_name()
+                .ok_or_else(|| format!("{} has no file name", file.path))?;
+            let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+            let folder = staging.join(parent);
+            fs::create_dir_all(&folder)
+                .map_err(|e| format!("could not prepare {}: {e}", file.path))?;
+            let filename = filename.to_string_lossy().into_owned();
+            let mut last_error = None;
+            let mut downloaded = false;
+            for url in &file.downloads {
+                let reference = FileRef {
+                    url: url.clone(),
+                    name: filename.clone(),
+                    size: file.file_size,
+                    sha512: file.hashes.sha512.clone(),
+                    sha256: None,
+                    sha1: file.hashes.sha1.clone(),
+                    primary: true,
+                };
+                match download::fetch_external(&reference, &folder, &|_| {}) {
+                    Ok(_) => {
+                        downloaded = true;
+                        break;
+                    }
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            if !downloaded {
+                return Err(format!(
+                    "Could not download {} (file {}): {}",
+                    file.path,
+                    index + 1,
+                    last_error.unwrap_or_else(|| "no usable download URL".into())
+                ));
+            }
+        }
+        Modpack::extract_overrides(path, &staging)
+            .map_err(|e| format!("could not install modpack overrides: {e}"))?;
+        let manifest = serde_json::to_vec_pretty(&pack.manifest)
+            .map_err(|e| format!("could not save modpack manifest: {e}"))?;
+        fs::write(staging.join("modrinth.index.json"), manifest)
+            .map_err(|e| format!("could not save modpack manifest: {e}"))?;
+        let game_version = pack.manifest.dependencies.get("minecraft")
+            .map(String::as_str).unwrap_or("unspecified");
+        fs::write(
+            staging.join("profile-status.txt"),
+            format!(
+                "Imported from Modrinth. Required Minecraft: {game_version}. Java mod execution and Fabric/Forge loader support are not available in this build; this profile is stored but cannot be launched yet.\n"
+            ),
+        ).map_err(|e| format!("could not write profile status: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("could not import {name}: {error}"));
+    }
+    let had_profile = match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            fs::rename(&target, &backup)
+                .map_err(|e| format!("could not back up the previous profile: {e}"))?;
+            true
+        }
+        Ok(_) => return Err(format!("{} is not a replaceable profile folder", target.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("{}: {error}", target.display())),
+    };
+    if let Err(error) = fs::rename(&staging, &target) {
+        if had_profile {
+            if let Err(restore) = fs::rename(&backup, &target) {
+                return Err(format!(
+                    "could not activate the new profile: {error}; previous profile is preserved at {} ({restore})",
+                    backup.display()
+                ));
+            }
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("could not activate the new profile: {error}"));
+    }
+    if had_profile {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    Ok(Installed {
+        kind: Kind::Modpack,
+        message: format!(
+            "Modrinth pack \"{}\" imported into java-modpacks/{profile_id}. All mod downloads were checksum-verified. The profile is isolated but cannot launch until Java/Fabric execution is implemented.",
+            pack.manifest.name
+        ),
+        path: Some(target),
+    })
+}
+
 #[cfg(target_os = "android")]
 fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
     let raw_metadata = sunrise_mod_package::fabric::Metadata::read_json_from_jar(path)
