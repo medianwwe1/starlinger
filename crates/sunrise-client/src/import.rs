@@ -432,49 +432,30 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     if identity.loader != sunrise_port_pack::jar::JarLoader::Fabric {
         return Err(format!("{name} is not a Fabric mod"));
     }
-    let game_mods = places.game.join("sunrise-mods");
-    fs::create_dir_all(&game_mods)
-        .map_err(|e| format!("could not prepare the mods folder: {e}"))?;
-    let work_root = places.game.join(".fabric-conversion");
-    fs::create_dir_all(&work_root)
-        .map_err(|e| format!("could not prepare the conversion folder: {e}"))?;
-    let work = unique(&work_root, &safe_name(&identity.id), "");
-    fs::create_dir_all(&work)
-        .map_err(|e| format!("could not prepare the conversion workspace: {e}"))?;
-    let check = match sunrise_port_pack::check::check(path, &work) {
-        Ok(check) => check,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&work);
-            return Err(format!("could not convert {name}: {error}"));
-        }
-    };
-    if check.verdict == sunrise_port_pack::check::Verdict::No {
-        let reason = check.summary.clone();
-        let _ = fs::remove_dir_all(&work);
-        return Err(format!("{name} has no content that can currently be converted: {reason}"));
-    }
-    let carry = work.join("carry");
-    let report = serde_json::to_vec_pretty(&check)
-        .map_err(|e| format!("could not write the conversion report: {e}"))?;
-    let reports = places.game.join("sunrise-mod-reports");
-    fs::create_dir_all(&reports)
-        .map_err(|e| format!("could not prepare the conversion reports: {e}"))?;
-    fs::write(reports.join(format!("{}.json", identity.id)), report)
-        .map_err(|e| format!("could not save the conversion report: {e}"))?;
-    let destination = unique(&game_mods, &safe_name(&identity.id), "");
-    fs::rename(&carry, &destination)
-        .map_err(|e| format!("could not install converted mod {}: {e}", identity.id))?;
-    let _ = fs::remove_dir_all(&work);
-    let omitted = if check.skipped.is_empty() {
-        "No Java-only features were detected by the current scanner.".to_owned()
-    } else {
-        format!("Not converted yet: {}. Full report: sunrise-mod-reports/{}.json.", check.skipped.join("; "), identity.id)
-    };
+
+    // Keep the original bytecode intact. The conversion pipeline only carries selected
+    // data/assets and cannot execute arbitrary Java entrypoints.
+    let java_mods = places.game.join("java-mods");
+    fs::create_dir_all(&java_mods)
+        .map_err(|e| format!("could not prepare the Java mods folder: {e}"))?;
+    let file_name = Path::new(name)
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("{}.jar", safe_name(&identity.id)));
+    let stem = Path::new(&file_name)
+        .file_stem()
+        .map(|value| safe_name(&value.to_string_lossy()))
+        .unwrap_or_else(|| safe_name(&identity.id));
+    let destination = unique(&java_mods, &stem, ".jar");
+    copy_file(path, &destination)
+        .map_err(|e| format!("could not preserve Fabric mod {name}: {e}"))?;
+
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Fabric mod \"{}\" converted and added as native content. {}",
-            identity.id, omitted
+            "Java Fabric mod \"{}\" imported and preserved in java-mods. Java mod execution is not enabled in this build yet.",
+            identity.id
         ),
         path: Some(destination),
     })
