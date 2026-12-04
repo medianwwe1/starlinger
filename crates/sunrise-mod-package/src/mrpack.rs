@@ -389,7 +389,7 @@ mod tests {
         "env": {"client": "required", "server": "unsupported"},
         "downloads": ["https://cdn.modrinth.com/data/example.jar"],
         "fileSize": 12
-      }, {\n        "path": "mods/example.jar",\n        "hashes": {"sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},\n        "downloads": ["https://cdn.modrinth.com/duplicate.jar"],\n        "fileSize": 1\n      }],
+      }],
       "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.0"}
     }"#;
 
@@ -472,9 +472,9 @@ mod tests {
     #[test]
     fn refuses_duplicate_manifest_paths() {
         let duplicate = INDEX.replace(
-            "    }],",
-            "    }, {\n        \"path\": \"mods/example.jar\", \"hashes\": {\"sha1\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"downloads\": [\"https://cdn.modrinth.com/a\"], \"fileSize\": 1\n    }],",
+            "      }],",
+            "      }, { \"path\": \"mods/example.jar\", \"hashes\": {\"sha1\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"downloads\": [\"https://cdn.modrinth.com/duplicate.jar\"], \"fileSize\": 1 }],",
         );
-        assert!(Manifest::parse(&duplicate).is_err());
+        assert!(Manifest::parse(&duplicate).unwrap_err().contains("duplicate file path"));
     }
-}
+}}
