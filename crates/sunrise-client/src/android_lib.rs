@@ -251,3 +251,74 @@ extern "system" fn Java_io_github_juanluci_starling_DiagnosticsActivity_makeRepo
         }
     }
 }
+
+
+/// Converts one Java string argument without panicking across JNI.
+fn java_mod_bridge_string(env: &mut jni::JNIEnv, value: &jni::objects::JString) -> Result<String, String> {
+    if value.is_null() { return Err("Java mod bridge received a null string".into()); }
+    env.get_string(value).map(String::from).map_err(|error| error.to_string())
+}
+
+/// JavaModBridge.nativeStart: create a validated, isolated Rust-side guest session.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_JavaModBridge_nativeStart(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    mod_id: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = java_mod_bridge_string(&mut env, &mod_id)
+        .and_then(|id| sunrise_mod_runtime::java_bridge::start_mod(&id).map_err(|error| error.to_string()));
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(error) => env.new_string(error).map_or(std::ptr::null_mut(), |value| value.into_raw()),
+    }
+}
+
+/// JavaModBridge.nativeCommand: validate and apply one JSON guest command.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_JavaModBridge_nativeCommand(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    mod_id: jni::objects::JString,
+    command: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = java_mod_bridge_string(&mut env, &mod_id).and_then(|id| {
+        let command = java_mod_bridge_string(&mut env, &command)?;
+        sunrise_mod_runtime::java_bridge::command_mod(&id, command.as_bytes())
+            .map_err(|error| error.to_string())
+    });
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(error) => env.new_string(error).map_or(std::ptr::null_mut(), |value| value.into_raw()),
+    }
+}
+
+/// JavaModBridge.nativePollEvent: return the next subscribed engine event as JSON.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_JavaModBridge_nativePollEvent(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    mod_id: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = java_mod_bridge_string(&mut env, &mod_id)
+        .and_then(|id| sunrise_mod_runtime::java_bridge::poll_guest_event_json(&id)
+            .map_err(|error| error.to_string()));
+    match result {
+        Ok(Some(event)) => env.new_string(event).map_or(std::ptr::null_mut(), |value| value.into_raw()),
+        Ok(None) => std::ptr::null_mut(),
+        Err(error) => env.new_string(format!(r#"{{"error":{}}}"#, serde_json::to_string(&error).unwrap_or_else(|_| "\\"bridge error\\"".into())))
+            .map_or(std::ptr::null_mut(), |value| value.into_raw()),
+    }
+}
+
+/// JavaModBridge.nativeStop: close a guest session.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_JavaModBridge_nativeStop(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    mod_id: jni::objects::JString,
+) {
+    if let Ok(id) = java_mod_bridge_string(&mut env, &mod_id) {
+        sunrise_mod_runtime::java_bridge::stop_mod(&id);
+    }
+}
