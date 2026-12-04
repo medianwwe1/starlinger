@@ -169,6 +169,9 @@ impl Modpack {
                 .read_to_string(&mut text)
                 .map_err(|e| format!("{MANIFEST}: {e}"))?;
         }
+        if text.len() as u64 > MAX_MANIFEST {
+            return Err(format!("{MANIFEST}: exceeds the manifest size limit"));
+        }
         let manifest = Manifest::parse(&text)?;
         let (mut overrides, mut total) = (Vec::new(), 0u64);
         for index in 0..zip.len() {
