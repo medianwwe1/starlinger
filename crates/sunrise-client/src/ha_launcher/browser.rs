@@ -449,17 +449,28 @@ pub(crate) fn file_matches(path: &std::path::Path, file: &FileRef) -> bool {
     let Some((algo, hash)) = file.checksum() else {
         return false;
     };
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
     let got = match algo {
-        "SHA-512" => format!("{:x}", Sha512::digest(&bytes)),
-        "SHA-256" => format!("{:x}", Sha256::digest(&bytes)),
-        "SHA-1" => {
-            use sha1::Sha1;
-            format!("{:x}", Sha1::digest(&bytes))
-        }
+        "SHA-512" => digest_file::<Sha512>(path),
+        "SHA-256" => digest_file::<Sha256>(path),
+        "SHA-1" => digest_file::<sha1::Sha1>(path),
         _ => return false,
     };
-    got.eq_ignore_ascii_case(hash)
+    got.is_some_and(|got| got.eq_ignore_ascii_case(hash))
+}
+
+/// Hash a file with a fixed-size buffer. Mod jars and packs can be hundreds of MiB;
+/// reading the whole file at once needlessly competes with the game for Android memory.
+fn digest_file<D: Digest + Default>(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = D::default();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
 }
