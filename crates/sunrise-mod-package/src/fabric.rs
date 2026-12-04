@@ -103,17 +103,17 @@ impl Metadata {
         Ok(metadata)
     }
 
-    /// Reads only the metadata entry from a JAR. No class is loaded or executed.
-    pub fn from_jar(path: &Path) -> Result<Self, String> {
+    /// Reads the raw metadata entry from a JAR. No class is loaded or executed.
+    pub fn read_json_from_jar(path: &Path) -> Result<String, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
         let mut found = None;
         for index in 0..archive.len() {
             let entry = archive.by_index_raw(index).map_err(|e| e.to_string())?;
-            if entry.name().map_err(|e| e.to_string())? == METADATA {
-                if found.replace(index).is_some() {
-                    return Err(format!("{METADATA}: appears more than once"));
-                }
+            if entry.name().map_err(|e| e.to_string())? == METADATA
+                && found.replace(index).is_some()
+            {
+                return Err(format!("{METADATA}: appears more than once"));
             }
         }
         let index = found.ok_or_else(|| format!("{METADATA}: missing from JAR"))?;
@@ -125,7 +125,12 @@ impl Metadata {
         entry.take(MAX_METADATA + 1)
             .read_to_string(&mut text)
             .map_err(|e| format!("{METADATA}: {e}"))?;
-        Self::parse(&text)
+        Ok(text)
+    }
+
+    /// Parses JAR metadata without loading or executing any class.
+    pub fn from_jar(path: &Path) -> Result<Self, String> {
+        Self::parse(&Self::read_json_from_jar(path)?)
     }
 
     pub fn required_dependencies(&self) -> impl Iterator<Item = (&str, &Value)> {
