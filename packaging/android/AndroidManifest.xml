@@ -65,7 +65,7 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <!-- Starling's own extension (.starling: any of them, told apart by what it holds),
-                 Sunrise's mods (.smod) and GPU driver packages (.adpkg), by name as Bedrock does
+                 Sunrise's mods (.smod), Modrinth modpacks (.mrpack) and GPU driver packages (.adpkg), by name as Bedrock does
                  .mcpack: a file manager that does not know them offers the apps that do. The extra
                  patterns let the path hold dots before the name. -->
             <intent-filter>
@@ -79,6 +79,9 @@
                 <data android:pathPattern=".*\\..*\\.starling" />
                 <data android:pathPattern=".*\\..*\\..*\\.starling" />
                 <data android:pathPattern=".*\\.smod" />
+                <data android:pathPattern=".*\\.mrpack" />
+                <data android:pathPattern=".*\\..*\\.mrpack" />
+                <data android:pathPattern=".*\\..*\\..*\\.mrpack" />
                 <data android:pathPattern=".*\\..*\\.smod" />
                 <data android:pathPattern=".*\\..*\\..*\\.smod" />
                 <data android:pathPattern=".*\\.hnmod" />
