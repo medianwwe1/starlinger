@@ -1,8 +1,8 @@
 //! Safe reader for Modrinth's `.mrpack` archive format.
 //!
-//! This module validates the manifest and archive layout only. It deliberately does not
-//! download mod files or install them into a live game directory; callers must resolve
-//! dependencies and stage a profile before committing an installation.
+//! This module validates manifests, checksums, paths and archive overrides. The Android
+//! import workflow owns network downloads, profile staging and activation; this parser
+//! never makes network requests or executes Java mod code.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
