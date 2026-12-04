@@ -585,10 +585,14 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
             .map_err(|e| format!("could not save modpack manifest: {e}"))?;
         let game_version = pack.manifest.dependencies.get("minecraft")
             .map(String::as_str).unwrap_or("unspecified");
+        let requirements = pack.manifest.dependencies.iter()
+            .map(|(name, version)| format!("{name}={version}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         fs::write(
             staging.join("profile-status.txt"),
             format!(
-                "Imported from Modrinth. Required Minecraft: {game_version}. Java mod execution and Fabric/Forge loader support are not available in this build; this profile is stored but cannot be launched yet.\n"
+                "Imported from Modrinth. Required dependencies: {requirements}. Minecraft: {game_version}. Java mod execution and Fabric/Forge loader support are not available in this build; this profile is stored but cannot be launched yet.\n"
             ),
         ).map_err(|e| format!("could not write profile status: {e}"))?;
         Ok(())
