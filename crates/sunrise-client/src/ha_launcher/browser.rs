@@ -55,7 +55,7 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Mod => "Mods",
+            Kind::Mod => "Java Mods",
             Kind::ResourcePack => "Resource packs",
             Kind::Modpack => "Modpacks",
             Kind::Shader => "Shader packs",
