@@ -458,11 +458,15 @@ pub struct ModpackProfile {
 /// Lists valid installed Modrinth profiles under <game_dir>/java-modpacks.
 pub fn list_modpack_profiles(game_dir: &Path) -> io::Result<Vec<ModpackProfile>> {
     let root = game_dir.join("java-modpacks");
-    let entries = match fs::read_dir(&root) {
-        Ok(entries) => entries,
+    match fs::symlink_metadata(&root) {
+        Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "modpack profile root is not a real directory"));
+        }
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
-    };
+    }
+    let entries = fs::read_dir(&root)?;
     let mut profiles = Vec::new();
     for entry in entries {
         let entry = entry?;
@@ -502,6 +506,10 @@ pub fn remove_modpack_profile(game_dir: &Path, id: &str) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid modpack profile id"));
     }
     let root = game_dir.join("java-modpacks");
+    let root_metadata = fs::symlink_metadata(&root)?;
+    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "modpack profile root is not a real directory"));
+    }
     let target = root.join(id);
     let metadata = fs::symlink_metadata(&target)?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -522,10 +530,20 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
     fs::create_dir_all(&root).map_err(|e| format!("could not prepare modpack profiles: {e}"))?;
     let profile_id = safe_name(&pack.manifest.version_id);
     let target = root.join(&profile_id);
-    if let Ok(meta) = fs::symlink_metadata(&target)
-        && (!meta.is_dir() || meta.file_type().is_symlink())
-    {
-        return Err(format!("{} already exists and is not a profile folder", target.display()));
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(format!("{} already exists and is not a profile folder", target.display()));
+        }
+        let existing_manifest = fs::read_to_string(target.join("modrinth.index.json"))
+            .map_err(|e| format!("{} already exists but has no readable Modrinth manifest: {e}", target.display()))?;
+        let existing = sunrise_mod_package::mrpack::Manifest::parse(&existing_manifest)
+            .map_err(|e| format!("{} already exists but its manifest is invalid: {e}", target.display()))?;
+        if existing.version_id != pack.manifest.version_id {
+            return Err(format!(
+                "profile ID collision: {} belongs to Modrinth version {}, not {}",
+                target.display(), existing.version_id, pack.manifest.version_id
+            ));
+        }
     }
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
