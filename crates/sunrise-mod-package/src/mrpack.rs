@@ -137,12 +137,16 @@ impl Modpack {
     pub fn read(path: &Path) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let manifest_index = (0..zip.len()).find(|&i| {
-            zip.by_index_raw(i)
-                .ok()
-                .and_then(|entry| entry.name().ok().map(|name| name == MANIFEST))
-                .unwrap_or(false)
-        }).ok_or_else(|| format!("{MANIFEST}: missing"))?;
+        let mut manifest_index = None;
+        for index in 0..zip.len() {
+            let entry = zip.by_index_raw(index).map_err(|e| e.to_string())?;
+            if entry.name().map_err(|e| e.to_string())? == MANIFEST {
+                if manifest_index.replace(index).is_some() {
+                    return Err(format!("{MANIFEST}: appears more than once"));
+                }
+            }
+        }
+        let manifest_index = manifest_index.ok_or_else(|| format!("{MANIFEST}: missing"))?;
         let mut text = String::new();
         {
             let mut entry = zip.by_index(manifest_index).map_err(|e| e.to_string())?;
@@ -397,6 +401,47 @@ mod tests {
         let pack = Modpack::read(&path).unwrap();
         assert_eq!(pack.manifest.files[0].path, "mods/example.jar");
         assert_eq!(pack.overrides, ["config/example.json"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn extracts_overrides_into_the_selected_profile() {
+        let dir = std::env::temp_dir().join(format!("mrpack-extract-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive_path = dir.join("test.mrpack");
+        archive(&archive_path, &[
+            (MANIFEST, INDEX.as_bytes()),
+            ("overrides/config/example.json", b"{\"new\":true}"),
+            ("overrides/options.txt", b"new-options"),
+        ]);
+        let profile = dir.join("profiles/test-pack");
+        std::fs::create_dir_all(profile.join("config")).unwrap();
+        std::fs::write(profile.join("config/example.json"), b"{\"old\":true}").unwrap();
+        let installed = Modpack::extract_overrides(&archive_path, &profile).unwrap();
+        assert_eq!(installed.len(), 2);
+        assert_eq!(
+            std::fs::read(profile.join("config/example.json")).unwrap(),
+            b"{\"new\":true}"
+        );
+        assert_eq!(
+            std::fs::read(profile.join("options.txt")).unwrap(),
+            b"new-options"
+        );
+        assert!(!std::fs::read_dir(&profile).unwrap().any(|entry| {
+            entry.unwrap().file_name().to_string_lossy().starts_with(".mrpack-import-")
+        }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_duplicate_archive_manifests() {
+        let dir = std::env::temp_dir().join(format!("mrpack-duplicate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("duplicate.mrpack");
+        archive(&path, &[(MANIFEST, INDEX.as_bytes()), (MANIFEST, INDEX.as_bytes())]);
+        assert!(Modpack::read(&path).unwrap_err().contains("more than once"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
