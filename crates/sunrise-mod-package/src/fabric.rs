@@ -531,6 +531,10 @@ mod tests {
         let mut library = mod_a.clone();
         library.id = "library".into();
         library.version = "1.5.0".into();
+        library.depends.clear();
+        library.recommends.clear();
+        library.suggests.clear();
+        library.conflicts.clear();
         let platform = BTreeMap::from([("minecraft".into(), "1.21.4".into())]);
         let result = resolve_with_platform(&[mod_a, library], &platform);
         assert_eq!(result.incompatible_required.len(), 2);
