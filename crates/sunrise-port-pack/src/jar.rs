@@ -107,20 +107,20 @@ pub fn inspect_code(path: &Path) -> Result<crate::classes::Code, String> {
     let mut total = 0u64;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| format!("{}: {e}", path.display()))?;
-        if entry.is_dir() || !entry.name().ends_with(".class") {
+        let entry_name = entry.name().map_err(|e| format!("{}: invalid ZIP entry name: {e}", path.display()))?.into_owned();
+        if entry.is_dir() || !entry_name.ends_with(".class") {
             continue;
         }
         if classes.len() >= MAX_CLASSES {
             return Err(format!("{}: too many class files", path.display()));
         }
         if entry.size() > MAX_CLASS_BYTES {
-            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry.name()));
+            return Err(format!("{}: class {} exceeds the size limit", path.display(), entry_name));
         }
         total = total.checked_add(entry.size()).ok_or_else(|| format!("{}: class data size overflow", path.display()))?;
         if total > MAX_TOTAL_BYTES {
             return Err(format!("{}: class files exceed the total inspection limit", path.display()));
         }
-        let entry_name = entry.name().to_owned();
         let mut bytes = Vec::with_capacity(entry.size() as usize);
         entry.take(MAX_CLASS_BYTES + 1).read_to_end(&mut bytes)
             .map_err(|e| format!("{}: class {}: {e}", path.display(), entry_name))?;
