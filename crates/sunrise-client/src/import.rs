@@ -603,11 +603,19 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let destination = unique(&java_mods, &stem, ".jar");
     copy_file(path, &destination)
         .map_err(|e| format!("could not preserve Fabric mod {name}: {e}"))?;
+    let nested_directory = destination.with_file_name(format!("{stem}.libraries"));
+    if !metadata.jars.is_empty() {
+        if let Err(error) = metadata.extract_nested_jars(path, &nested_directory) {
+            let _ = fs::remove_file(&destination);
+            return Err(format!("could not extract nested libraries from {name}: {error}"));
+        }
+    }
     // Keep the validated Fabric metadata beside the untouched JAR for dependency resolution
     // and the future bytecode host. This is an inspection record, not proof the mod can run.
     let metadata_path = destination.with_extension("fabric.json");
     if let Err(error) = fs::write(&metadata_path, raw_metadata.as_bytes()) {
         let _ = fs::remove_file(&destination);
+        let _ = fs::remove_dir_all(&nested_directory);
         return Err(format!("could not save metadata for {name}: {error}"));
     }
 
@@ -654,10 +662,11 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let entrypoint_count: usize = metadata.entrypoints.values().map(Vec::len).sum();
     let mixin_count: usize = mixin_configs.iter().map(|config| config.common.len() + config.client.len() + config.server.len()).sum();
     let access_rule_count = access_widener.as_ref().map_or(0, |widener| widener.entries.len());
+    let nested_jar_count = metadata.jars.len();
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s), {mixin_count} Mixin class(es), and {access_rule_count} access-widener rule(s) inspected.{dependency_note} Original JAR and fabric.json saved in java-mods; transformations are recorded, not applied, and Java execution is not enabled yet.",
+            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s), {mixin_count} Mixin class(es), {access_rule_count} access-widener rule(s), and {nested_jar_count} nested library JAR(s) inspected/extracted.{dependency_note} Original JAR and fabric.json saved in java-mods; transformations are recorded, not applied, and Java execution is not enabled yet.",
             metadata.id
         ),
         path: Some(destination),
