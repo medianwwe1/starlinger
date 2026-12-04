@@ -234,41 +234,61 @@ impl Modpack {
             let target = profile.join(name);
             if let Some(parent) = target.parent() {
                 if let Err(error) = std::fs::create_dir_all(parent) {
-                    rollback_overrides(&placed);
-                    let _ = std::fs::remove_dir_all(&stage);
-                    return Err(format!("{}: {error}", parent.display()));
+                    let restored = rollback_overrides(&placed);
+                    if restored { let _ = std::fs::remove_dir_all(&stage); }
+                    return Err(if restored {
+                        format!("{}: {error}", parent.display())
+                    } else {
+                        format!("{}: {error}; recovery files kept at {}", parent.display(), stage.display())
+                    });
                 }
             }
             let backup = backup_dir.join(index.to_string());
             let had_original = match std::fs::symlink_metadata(&target) {
                 Ok(meta) if meta.is_file() => {
                     if let Err(error) = std::fs::rename(&target, &backup) {
-                        rollback_overrides(&placed);
-                        let _ = std::fs::remove_dir_all(&stage);
-                        return Err(format!("{}: {error}", target.display()));
+                        let restored = rollback_overrides(&placed);
+                        if restored { let _ = std::fs::remove_dir_all(&stage); }
+                        return Err(if restored {
+                            format!("{}: {error}", target.display())
+                        } else {
+                            format!("{}: {error}; recovery files kept at {}", target.display(), stage.display())
+                        });
                     }
                     true
                 }
                 Ok(_) => {
-                    rollback_overrides(&placed);
-                    let _ = std::fs::remove_dir_all(&stage);
-                    return Err(format!("{}: destination is not a plain file", target.display()));
+                    let restored = rollback_overrides(&placed);
+                    if restored { let _ = std::fs::remove_dir_all(&stage); }
+                    return Err(if restored {
+                        format!("{}: destination is not a plain file", target.display())
+                    } else {
+                        format!("{}: destination is not a plain file; recovery files kept at {}", target.display(), stage.display())
+                    });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
                 Err(error) => {
-                    rollback_overrides(&placed);
-                    let _ = std::fs::remove_dir_all(&stage);
-                    return Err(format!("{}: {error}", target.display()));
+                    let restored = rollback_overrides(&placed);
+                    if restored { let _ = std::fs::remove_dir_all(&stage); }
+                    return Err(if restored {
+                        format!("{}: {error}", target.display())
+                    } else {
+                        format!("{}: {error}; recovery files kept at {}", target.display(), stage.display())
+                    });
                 }
             };
             let staged = stage.join(index.to_string());
             if let Err(error) = std::fs::rename(&staged, &target) {
-                if had_original {
-                    let _ = std::fs::rename(&backup, &target);
+                let current_restored = !had_original || std::fs::rename(&backup, &target).is_ok();
+                let earlier_restored = rollback_overrides(&placed);
+                if current_restored && earlier_restored {
+                    let _ = std::fs::remove_dir_all(&stage);
                 }
-                rollback_overrides(&placed);
-                let _ = std::fs::remove_dir_all(&stage);
-                return Err(format!("{}: {error}", target.display()));
+                return Err(if current_restored && earlier_restored {
+                    format!("{}: {error}", target.display())
+                } else {
+                    format!("{}: {error}; recovery files kept at {}", target.display(), stage.display())
+                });
             }
             placed.push((target, had_original.then_some(backup)));
         }
@@ -305,13 +325,16 @@ fn check_destination(profile: &Path, relative: &str) -> Result<(), String> {
 }
 
 /// Restores already-replaced destinations in reverse order.
-fn rollback_overrides(placed: &[(std::path::PathBuf, Option<std::path::PathBuf>)]) {
+fn rollback_overrides(placed: &[(std::path::PathBuf, Option<std::path::PathBuf>)]) -> bool {
+    let mut restored = true;
     for (target, backup) in placed.iter().rev() {
-        match backup {
-            Some(backup) => { let _ = std::fs::rename(backup, target); }
-            None => { let _ = std::fs::remove_file(target); }
-        }
+        let result = match backup {
+            Some(backup) => std::fs::rename(backup, target),
+            None => std::fs::remove_file(target),
+        };
+        restored &= result.is_ok();
     }
+    restored
 }
 
 fn validate_relative_path(path: &str) -> Result<(), String> {
