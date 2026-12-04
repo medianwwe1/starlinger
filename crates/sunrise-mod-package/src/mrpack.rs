@@ -183,6 +183,135 @@ impl Modpack {
         }
         Ok(Self { manifest, overrides })
     }
+    /// Extracts pack overrides into an isolated profile directory. Files are inflated and CRC
+    /// checked in a staging directory first; existing files are backed up and restored if a
+    /// later placement fails. The caller owns profile creation and mod-file downloads.
+    pub fn extract_overrides(path: &Path, profile: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+        let pack = Self::read(path)?;
+        if pack.overrides.is_empty() {
+            return Ok(Vec::new());
+        }
+        for name in &pack.overrides {
+            check_destination(profile, name)?;
+        }
+        std::fs::create_dir_all(profile).map_err(|e| format!("{}: {e}", profile.display()))?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let stage = profile.join(format!(".mrpack-import-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+        let result = (|| {
+            let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+            let mut total = 0u64;
+            for (index, name) in pack.overrides.iter().enumerate() {
+                let mut entry = zip.by_name(&format!("overrides/{name}"))
+                    .map_err(|e| format!("{name}: {e}"))?;
+                let staged = stage.join(index.to_string());
+                let mut output = std::fs::File::create(&staged)
+                    .map_err(|e| format!("{}: {e}", staged.display()))?;
+                let copied = std::io::copy(&mut (&mut entry).take(MAX_FILE + 1), &mut output)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                if copied > MAX_FILE {
+                    return Err(format!("{name} exceeds the per-file size limit"));
+                }
+                total = total.checked_add(copied).ok_or("override size overflow")?;
+                if total > MAX_TOTAL {
+                    return Err("overrides exceed the total size limit".into());
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+
+        let backup_dir = stage.join("backup");
+        std::fs::create_dir(&backup_dir).map_err(|e| format!("{}: {e}", backup_dir.display()))?;
+        let mut placed: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)> = Vec::new();
+        for (index, name) in pack.overrides.iter().enumerate() {
+            let target = profile.join(name);
+            if let Some(parent) = target.parent() {
+                if let Err(error) = std::fs::create_dir_all(parent) {
+                    rollback_overrides(&placed);
+                    let _ = std::fs::remove_dir_all(&stage);
+                    return Err(format!("{}: {error}", parent.display()));
+                }
+            }
+            let backup = backup_dir.join(index.to_string());
+            let had_original = match std::fs::symlink_metadata(&target) {
+                Ok(meta) if meta.is_file() => {
+                    if let Err(error) = std::fs::rename(&target, &backup) {
+                        rollback_overrides(&placed);
+                        let _ = std::fs::remove_dir_all(&stage);
+                        return Err(format!("{}: {error}", target.display()));
+                    }
+                    true
+                }
+                Ok(_) => {
+                    rollback_overrides(&placed);
+                    let _ = std::fs::remove_dir_all(&stage);
+                    return Err(format!("{}: destination is not a plain file", target.display()));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    rollback_overrides(&placed);
+                    let _ = std::fs::remove_dir_all(&stage);
+                    return Err(format!("{}: {error}", target.display()));
+                }
+            };
+            let staged = stage.join(index.to_string());
+            if let Err(error) = std::fs::rename(&staged, &target) {
+                if had_original {
+                    let _ = std::fs::rename(&backup, &target);
+                }
+                rollback_overrides(&placed);
+                let _ = std::fs::remove_dir_all(&stage);
+                return Err(format!("{}: {error}", target.display()));
+            }
+            placed.push((target, had_original.then_some(backup)));
+        }
+        let installed = placed.iter().map(|(target, _)| target.clone()).collect();
+        std::fs::remove_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+        Ok(installed)
+    }
+
+}
+
+
+/// Refuses to write through a symlink or replace a directory in the selected profile.
+fn check_destination(profile: &Path, relative: &str) -> Result<(), String> {
+    let mut at = profile.to_path_buf();
+    let parts: Vec<&str> = relative.split('/').collect();
+    for (index, part) in parts.iter().enumerate() {
+        at.push(part);
+        let meta = match std::fs::symlink_metadata(&at) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("{}: {error}", at.display())),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(format!("{}: destination passes through a symbolic link", at.display()));
+        }
+        if index + 1 < parts.len() && !meta.is_dir() {
+            return Err(format!("{}: expected a directory", at.display()));
+        }
+        if index + 1 == parts.len() && !meta.is_file() {
+            return Err(format!("{}: destination is not a plain file", at.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Restores already-replaced destinations in reverse order.
+fn rollback_overrides(placed: &[(std::path::PathBuf, Option<std::path::PathBuf>)]) {
+    for (target, backup) in placed.iter().rev() {
+        match backup {
+            Some(backup) => { let _ = std::fs::rename(backup, target); }
+            None => { let _ = std::fs::remove_file(target); }
+        }
+    }
 }
 
 fn validate_relative_path(path: &str) -> Result<(), String> {
