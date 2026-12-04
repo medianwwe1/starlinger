@@ -729,6 +729,14 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let mixin_count: usize = mixin_configs.iter().map(|config| config.common.len() + config.client.len() + config.server.len()).sum();
     let access_rule_count = access_widener.as_ref().map_or(0, |widener| widener.entries.len());
     let nested_jar_count = metadata.jars.len();
+    let code_inventory = sunrise_port_pack::jar::inspect_code(path).ok();
+    let code_features = code_inventory.as_ref().map(|code| {
+        code.features.iter().map(|(feature, count)| feature.describe(*count)).collect::<Vec<_>>().join(", ")
+    }).filter(|summary| !summary.is_empty());
+    let code_note = code_features.map_or_else(
+        || " Static Java class feature inventory unavailable.".to_owned(),
+        |summary| format!(" Static code inventory: {summary}."),
+    );
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
