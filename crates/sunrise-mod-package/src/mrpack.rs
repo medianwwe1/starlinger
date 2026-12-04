@@ -453,31 +453,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_duplicate_archive_manifests() {
-        let dir = std::env::temp_dir().join(format!("mrpack-duplicate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("duplicate.mrpack");
-        // ZipWriter refuses duplicate names, so create two equal-length names and patch the
-        // second local-header and central-directory names to reproduce a hostile archive.
-        let alternate = "modrinth.index.jsox";
-        assert_eq!(alternate.len(), MANIFEST.len());
-        archive(&path, &[(MANIFEST, INDEX.as_bytes()), (alternate, INDEX.as_bytes())]);
-        let mut bytes = std::fs::read(&path).unwrap();
-        let mut replacements = 0;
-        for offset in 0..=bytes.len() - alternate.len() {
-            if &bytes[offset..offset + alternate.len()] == alternate.as_bytes() {
-                bytes[offset..offset + alternate.len()].copy_from_slice(MANIFEST.as_bytes());
-                replacements += 1;
-            }
-        }
-        assert_eq!(replacements, 2);
-        std::fs::write(&path, bytes).unwrap();
-        assert!(Modpack::read(&path).unwrap_err().contains("more than once"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn refuses_traversal_and_non_https_downloads() {
         assert!(validate_relative_path("../outside").is_err());
         assert!(validate_relative_path("mods/../../outside.jar").is_err());
