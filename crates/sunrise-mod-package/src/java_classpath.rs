@@ -1,0 +1,173 @@
+//! Deterministic Java classpath and Fabric lifecycle plan.
+//!
+//! This is the hand-off contract for a future JVM/ART guest. It resolves and validates
+//! everything the guest needs before launch, but deliberately does not claim to execute Java.
+use crate::fabric::{resolve_with_platform, EntryPoint, Metadata};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModArtifact {
+    pub id: String,
+    pub version: String,
+    pub jar: String,
+    pub nested_jars: Vec<String>,
+    pub metadata: Metadata,
+}
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ClassPathEntry { pub mod_id: String, pub path: String, pub nested: bool }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlannedEntrypoint { pub mod_id: String, pub key: String, pub class: String, pub adapter: Option<String>, pub order: usize }
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PlannedMixin { pub mod_id: String, pub declaration: serde_json::Value }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlannedAccessWidener { pub mod_id: String, pub path: String }
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ClasspathPlan {
+    pub schema_version: u32,
+    pub game_version: String,
+    pub loader: String,
+    pub mod_order: Vec<String>,
+    pub classpath: Vec<ClassPathEntry>,
+    pub entrypoints: Vec<PlannedEntrypoint>,
+    pub mixins: Vec<PlannedMixin>,
+    pub access_wideners: Vec<PlannedAccessWidener>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanError {
+    DuplicateMod(String), ArtifactIdentity(String), UnsafePath(String), MissingRequired(String),
+    IncompatibleRequired(String), Conflicts(String), DependencyCycle(String),
+    UnsupportedEnvironment(String), MissingAccessWidener(String),
+}
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateMod(id) => write!(f, "duplicate Fabric mod id: {id}"),
+            Self::ArtifactIdentity(id) => write!(f, "JAR and fabric.mod.json identity mismatch: {id}"),
+            Self::UnsafePath(path) => write!(f, "unsafe classpath path: {path}"),
+            Self::MissingRequired(id) => write!(f, "missing required Fabric dependency: {id}"),
+            Self::IncompatibleRequired(id) => write!(f, "incompatible Fabric dependency version: {id}"),
+            Self::Conflicts(id) => write!(f, "Fabric mod conflict: {id}"),
+            Self::DependencyCycle(id) => write!(f, "Fabric dependency cycle: {id}"),
+            Self::UnsupportedEnvironment(id) => write!(f, "Fabric mod is not available on the client: {id}"),
+            Self::MissingAccessWidener(id) => write!(f, "declared access widener is not present: {id}"),
+        }
+    }
+}
+impl std::error::Error for PlanError {}
+
+fn safe_profile_path(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && !path.contains('\\') && !path.contains(':')
+        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && path.bytes().all(|b| !b.is_ascii_control())
+}
+
+/// Resolve installed mods and produce a deterministic guest-launch plan.
+pub fn build_classpath_plan(artifacts: &[ModArtifact], game_version: &str, loader_version: &str, java_version: &str) -> Result<ClasspathPlan, PlanError> {
+    let mut seen = BTreeSet::new();
+    for artifact in artifacts {
+        if !seen.insert(artifact.id.as_str()) { return Err(PlanError::DuplicateMod(artifact.id.clone())); }
+        if artifact.id != artifact.metadata.id || artifact.version != artifact.metadata.version {
+            return Err(PlanError::ArtifactIdentity(artifact.id.clone()));
+        }
+        if !safe_profile_path(&artifact.jar) { return Err(PlanError::UnsafePath(artifact.jar.clone())); }
+        for path in &artifact.nested_jars {
+            if !safe_profile_path(path) { return Err(PlanError::UnsafePath(path.clone())); }
+        }
+        if artifact.metadata.environment.as_deref() == Some("server") {
+            return Err(PlanError::UnsupportedEnvironment(artifact.id.clone()));
+        }
+        if let Some(path) = &artifact.metadata.access_widener {
+            if !safe_profile_path(path) { return Err(PlanError::UnsafePath(path.clone())); }
+        }
+    }
+    let metadata: Vec<Metadata> = artifacts.iter().map(|a| a.metadata.clone()).collect();
+    let platform = BTreeMap::from([
+        ("minecraft".to_owned(), game_version.to_owned()),
+        ("fabricloader".to_owned(), loader_version.to_owned()),
+        ("java".to_owned(), java_version.to_owned()),
+    ]);
+    let resolution = resolve_with_platform(&metadata, &platform);
+    if let Some(id) = resolution.duplicate_ids.first() { return Err(PlanError::DuplicateMod(id.clone())); }
+    if let Some(issue) = resolution.missing_required.first() {
+        return Err(PlanError::MissingRequired(format!("{} requires {}", issue.owner, issue.dependency)));
+    }
+    if let Some(issue) = resolution.incompatible_required.first() {
+        return Err(PlanError::IncompatibleRequired(format!("{} requires {} {}, installed {}", issue.owner, issue.dependency, issue.requirement, issue.installed)));
+    }
+    if let Some(issue) = resolution.conflicts.first() {
+        return Err(PlanError::Conflicts(format!("{} {} {}", issue.owner, issue.relation, issue.dependency)));
+    }
+    if let Some(cycle) = resolution.cycles.first() { return Err(PlanError::DependencyCycle(cycle.join(" -> "))); }
+
+    let by_id: BTreeMap<&str, &ModArtifact> = artifacts.iter().map(|a| (a.id.as_str(), a)).collect();
+    let mut classpath = Vec::new();
+    let mut entrypoints = Vec::new();
+    let mut mixins = Vec::new();
+    let mut access_wideners = Vec::new();
+    let mut paths = BTreeSet::new();
+    for id in &resolution.order {
+        let artifact = by_id.get(id.as_str()).expect("resolver order contains installed mods");
+        if paths.insert(artifact.jar.clone()) {
+            classpath.push(ClassPathEntry { mod_id: id.clone(), path: artifact.jar.clone(), nested: false });
+        }
+        for nested in &artifact.nested_jars {
+            if paths.insert(nested.clone()) {
+                classpath.push(ClassPathEntry { mod_id: id.clone(), path: nested.clone(), nested: true });
+            }
+        }
+        let mut keys: Vec<_> = artifact.metadata.entrypoints.iter().collect();
+        keys.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, values) in keys {
+            for value in values {
+                let (class, adapter) = match value {
+                    EntryPoint::Class(class) => (class.clone(), None),
+                    EntryPoint::Adapter { value, adapter } => (value.clone(), adapter.clone()),
+                };
+                let order = entrypoints.len();
+                entrypoints.push(PlannedEntrypoint { mod_id: id.clone(), key: key.clone(), class, adapter, order });
+            }
+        }
+        for declaration in &artifact.metadata.mixins {
+            mixins.push(PlannedMixin { mod_id: id.clone(), declaration: declaration.clone() });
+        }
+        if let Some(path) = &artifact.metadata.access_widener {
+            access_wideners.push(PlannedAccessWidener { mod_id: id.clone(), path: path.clone() });
+        }
+    }
+    Ok(ClasspathPlan {
+        schema_version: 1, game_version: game_version.to_owned(),
+        loader: format!("fabric-loader:{loader_version}"), mod_order: resolution.order,
+        classpath, entrypoints, mixins, access_wideners,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn artifact(id: &str, version: &str, depends: &str, entrypoint: &str) -> ModArtifact {
+        let json = format!(r#"{{"schemaVersion":1,"id":"{id}","version":"{version}","entrypoints":{{"main":["{entrypoint}"]}},"depends":{{{depends}}}}}"#);
+        let metadata = Metadata::parse(&json).unwrap();
+        ModArtifact { id: id.into(), version: version.into(), jar: format!("mods/{id}.jar"),
+            nested_jars: vec![format!("mods/{id}.libraries/lib.jar")], metadata }
+    }
+    #[test]
+    fn creates_dependency_first_classpath_and_entrypoint_order() {
+        let library = artifact("library", "2.1.0", r#""minecraft":">=1.21""#, "example.Library");
+        let main = artifact("main", "1.0.0", r#""library":"^2.0","minecraft":">=1.21""#, "example.Main");
+        let plan = build_classpath_plan(&[main, library], "1.21.4", "0.16.0", "21").unwrap();
+        assert_eq!(plan.mod_order, ["library", "main"]);
+        assert_eq!(plan.classpath[0].mod_id, "library");
+        assert!(plan.classpath[1].nested);
+        assert_eq!(plan.entrypoints[0].class, "example.Library");
+        assert_eq!(plan.entrypoints[1].class, "example.Main");
+    }
+    #[test]
+    fn rejects_missing_dependencies_and_unsafe_paths() {
+        let missing = artifact("main", "1.0.0", r#""missing":"*""#, "example.Main");
+        assert!(matches!(build_classpath_plan(&[missing], "1.21.4", "0.16.0", "21"), Err(PlanError::MissingRequired(_))));
+        let mut unsafe_mod = artifact("safe", "1.0.0", "", "example.Safe");
+        unsafe_mod.jar = "../outside.jar".into();
+        assert!(matches!(build_classpath_plan(&[unsafe_mod], "1.21.4", "0.16.0", "21"), Err(PlanError::UnsafePath(_))));
+    }
+}
