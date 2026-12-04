@@ -213,6 +213,32 @@ mod tests {
             nested_jars: vec![format!("mods/{id}.libraries/lib.jar")], metadata }
     }
     #[test]
+    fn discovers_saved_jar_metadata_and_nested_libraries() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("fabric-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mods = root.join("java-mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let metadata = r#"{"schemaVersion":1,"id":"example","version":"1.0.0","jars":[{"file":"META-INF/jars/extra.jar"}]}"#;
+        let jar = mods.join("example.jar");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        archive.start_file(crate::fabric::METADATA, zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(metadata.as_bytes()).unwrap();
+        archive.start_file("META-INF/jars/extra.jar", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"nested").unwrap();
+        archive.finish().unwrap();
+        std::fs::write(mods.join("example.fabric.json"), metadata).unwrap();
+        let nested = mods.join("example.libraries/META-INF/jars/extra.jar");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, b"nested").unwrap();
+        let found = discover_mod_artifacts(&root).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].jar, "java-mods/example.jar");
+        assert_eq!(found[0].nested_jars, ["java-mods/example.libraries/META-INF/jars/extra.jar"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn creates_dependency_first_classpath_and_entrypoint_order() {
         let library = artifact("library", "2.1.0", r#""minecraft":">=1.21""#, "example.Library");
         let main = artifact("main", "1.0.0", r#""library":"^2.0","minecraft":">=1.21""#, "example.Main");
