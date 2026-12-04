@@ -3,7 +3,7 @@
 //! This module validates the manifest and archive layout only. It deliberately does not
 //! download mod files or install them into a live game directory; callers must resolve
 //! dependencies and stage a profile before committing an installation.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     io::Read,
@@ -13,10 +13,12 @@ use std::{
 pub const MANIFEST: &str = "modrinth.index.json";
 const MAX_MANIFEST: u64 = 4 << 20;
 const MAX_FILE: u64 = 64 << 20;
+const MAX_MOD_FILE: u64 = 512 << 20;
+const MAX_MOD_TOTAL: u64 = 4 << 30;
 const MAX_TOTAL: u64 = 512 << 20;
 const MAX_FILES: usize = 20_000;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     #[serde(rename = "formatVersion")]
@@ -33,7 +35,7 @@ pub struct Manifest {
     pub dependencies: std::collections::BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ModFile {
     pub path: String,
@@ -44,14 +46,14 @@ pub struct ModFile {
     pub file_size: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Hashes {
     pub sha1: Option<String>,
     pub sha512: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
     pub client: Option<String>,
@@ -87,14 +89,22 @@ impl Manifest {
         if manifest.files.len() > MAX_FILES {
             return Err(format!("{MANIFEST}: too many files"));
         }
+        if !manifest.dependencies.get("minecraft").is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!("{MANIFEST}: missing Minecraft dependency"));
+        }
         let mut paths = HashSet::with_capacity(manifest.files.len());
+        let mut total_size = 0u64;
         for file in &manifest.files {
             validate_relative_path(&file.path)?;
             if !paths.insert(file.path.to_ascii_lowercase()) {
                 return Err(format!("{MANIFEST}: duplicate file path {}", file.path));
             }
-            if file.file_size > MAX_FILE {
-                return Err(format!("{} exceeds the per-file size limit", file.path));
+            if file.file_size > MAX_MOD_FILE {
+                return Err(format!("{} exceeds the per-mod size limit", file.path));
+            }
+            total_size = total_size.checked_add(file.file_size).ok_or("modpack size overflow")?;
+            if total_size > MAX_MOD_TOTAL {
+                return Err(format!("{MANIFEST}: mod downloads exceed the total size limit"));
             }
             let sha1_ok = file.hashes.sha1.as_deref().is_some_and(valid_hex::<40>);
             let sha512_ok = file.hashes.sha512.as_deref().is_some_and(valid_hex::<128>);
