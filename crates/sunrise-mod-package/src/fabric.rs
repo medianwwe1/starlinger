@@ -217,8 +217,7 @@ pub struct Conflict {
     pub relation: &'static str,
 }
 
-/// Metadata-only dependency result. Version ranges are retained in each missing row but are not
-/// evaluated here; Minecraft, Java and Fabric Loader are platform dependencies, not mod JARs.
+/// Dependency preflight result. Platform requirements are checked when their versions are supplied;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {
     /// Mod IDs in dependency-first order (cycles are reported separately).
@@ -403,7 +402,7 @@ fn parse_version(input: &str) -> Option<semver::Version> {
     if let Ok(version) = semver::Version::parse(input) {
         return Some(version);
     }
-    let split = input.find(['-', '+']).unwrap_or(input.len());
+    let split = input.find('-').or_else(|| input.find('+')).unwrap_or(input.len());
     let core = &input[..split];
     let suffix = &input[split..];
     let pieces: Vec<&str> = core.split('.').collect();
