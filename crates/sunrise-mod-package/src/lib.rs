@@ -9,6 +9,8 @@ pub mod durable;
 pub mod enabled;
 /// Fabric metadata inspection for Java-mod preflight; this does not execute bytecode.
 pub mod fabric;
+/// Fabric Mixin configuration and access-widener preflight parsing.
+pub mod fabric_transform;
 pub mod extension_tags;
 pub mod game_identity;
 #[cfg(all(
