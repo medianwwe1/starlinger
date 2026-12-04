@@ -4,7 +4,7 @@
 //! everything the guest needs before launch, but deliberately does not claim to execute Java.
 use crate::fabric::{resolve_with_platform, EntryPoint, Metadata};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Component, Path}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModArtifact {
@@ -51,6 +51,7 @@ impl std::fmt::Display for PlanError {
             Self::DependencyCycle(id) => write!(f, "Fabric dependency cycle: {id}"),
             Self::UnsupportedEnvironment(id) => write!(f, "Fabric mod is not available on the client: {id}"),
             Self::MissingAccessWidener(id) => write!(f, "declared access widener is not present: {id}"),
+            Self::MissingArtifact(path) => write!(f, "Fabric profile artifact is missing or unsafe: {path}"),
         }
     }
 }
@@ -60,6 +61,66 @@ fn safe_profile_path(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.contains('\\') && !path.contains(':')
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
         && path.bytes().all(|b| !b.is_ascii_control())
+}
+
+/// Convert a filesystem path below the profile root to a portable slash-separated path.
+fn profile_path(root: &Path, path: &Path) -> Result<String, PlanError> {
+    let relative = path.strip_prefix(root).map_err(|_| PlanError::UnsafePath(path.display().to_string()))?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(value) => parts.push(value.to_str().ok_or_else(|| PlanError::UnsafePath(path.display().to_string()))?),
+            _ => return Err(PlanError::UnsafePath(path.display().to_string())),
+        }
+    }
+    let value = parts.join("/");
+    if safe_profile_path(&value) { Ok(value) } else { Err(PlanError::UnsafePath(value)) }
+}
+
+/// Read installed Java mods, validating each JAR against its saved metadata record.
+pub fn discover_mod_artifacts(profile_root: &Path) -> Result<Vec<ModArtifact>, PlanError> {
+    let directory = profile_root.join("java-mods");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(PlanError::MissingArtifact(format!("{}: {error}", directory.display()))),
+    };
+    let mut sidecars = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| PlanError::MissingArtifact(e.to_string()))?;
+        let path = entry.path();
+        let kind = fs::symlink_metadata(&path).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", path.display())))?.file_type();
+        if !kind.is_file() || kind.is_symlink() { continue; }
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".fabric.json")) {
+            sidecars.push(path);
+        }
+    }
+    sidecars.sort();
+    let mut artifacts = Vec::new();
+    for sidecar in sidecars {
+        let sidecar_name = sidecar.file_name().and_then(|n| n.to_str()).ok_or_else(|| PlanError::MissingArtifact(sidecar.display().to_string()))?;
+        let stem = sidecar_name.strip_suffix(".fabric.json").ok_or_else(|| PlanError::MissingArtifact(sidecar.display().to_string()))?;
+        let jar = directory.join(format!("{stem}.jar"));
+        let jar_kind = fs::symlink_metadata(&jar).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", jar.display())))?.file_type();
+        if !jar_kind.is_file() || jar_kind.is_symlink() { return Err(PlanError::MissingArtifact(jar.display().to_string())); }
+        let raw = fs::read_to_string(&sidecar).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", sidecar.display())))?;
+        let metadata = Metadata::parse(&raw).map_err(PlanError::MissingArtifact)?;
+        let jar_metadata = Metadata::from_jar(&jar).map_err(PlanError::MissingArtifact)?;
+        if metadata != jar_metadata { return Err(PlanError::ArtifactIdentity(metadata.id)); }
+        let nested_root = directory.join(format!("{stem}.libraries"));
+        let mut nested_jars = Vec::new();
+        for nested in &metadata.jars {
+            let path = nested_root.join(&nested.file);
+            let kind = fs::symlink_metadata(&path).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", path.display())))?.file_type();
+            if !kind.is_file() || kind.is_symlink() { return Err(PlanError::MissingArtifact(path.display().to_string())); }
+            nested_jars.push(profile_path(profile_root, &path)?);
+        }
+        artifacts.push(ModArtifact {
+            id: metadata.id.clone(), version: metadata.version.clone(),
+            jar: profile_path(profile_root, &jar)?, nested_jars, metadata,
+        });
+    }
+    Ok(artifacts)
 }
 
 /// Resolve installed mods and produce a deterministic guest-launch plan.
