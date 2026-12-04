@@ -101,7 +101,7 @@ For each fixture record manifest parse, dependency resolution, class loading, en
 
 ## Current repository status
 
-The existing sunrise-port-pack pipeline inspects Java class files and carries over selected data/assets. The Android importer currently calls install_fabric_jar to convert compatible content into native Sunrise content. That is useful for data ports but does not execute arbitrary Fabric bytecode and is not the requested runtime bridge.
+The existing sunrise-port-pack pipeline inspects Java class files and carries over selected data/assets. Android Fabric JAR imports now preserve the original JAR bytes in the game\u2019s java-mods/ folder; they are no longer converted into native Sunrise content during import. This is correct storage, not execution: the Rust game still has no Java bytecode host or Fabric API facade.
 
 The current Java supplied by sunrise-prepare is for the preparer; it is not a Java Minecraft runtime or a Fabric execution host. No feature in this document should be described as implemented until source code, tests and an Android build demonstrate it.
 
