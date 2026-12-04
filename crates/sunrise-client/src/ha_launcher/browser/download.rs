@@ -164,6 +164,26 @@ pub(super) fn save_from_anywhere(
     result.map(|()| target)
 }
 
+/// Downloads a checksummed file referenced by a Modrinth pack, using the same proxy,
+/// HTTPS, size and streaming-hash checks as browser downloads.
+pub(crate) fn fetch_external(
+    file: &FileRef,
+    folder: &Path,
+    progress: &dyn Fn(f32),
+) -> Result<PathBuf, String> {
+    if let Some(why) = refuse(file) {
+        return Err(why);
+    }
+    let response = agent(&file.url)
+        .get(&file.url)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("{} answered {code}.", file.url),
+            ureq::Error::Transport(t) => format!("No connection: {t}"),
+        })?;
+    save(file, response.into_reader(), folder, progress)
+}
+
 /// Downloads `file` into `folder`, checked as [`save`] does.
 pub fn fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<PathBuf, String> {
     if let Some(why) = refuse(file) {
