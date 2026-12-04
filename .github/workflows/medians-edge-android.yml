@@ -38,7 +38,10 @@ jobs:
       - name: Test Fabric metadata and Modrinth pack handling
         run: |
           cargo test -p sunrise-mod-package --lib fabric
+          cargo test -p sunrise-mod-package --lib fabric_transform
           cargo test -p sunrise-mod-package --lib mrpack
+          cargo test -p sunrise-port-pack --lib inspect_code_tests
+          cargo test -p sunrise-client --lib lists_and_removes_only_valid_modrinth_profiles
 
       - name: Build Median's Edge for Android ARM64
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
