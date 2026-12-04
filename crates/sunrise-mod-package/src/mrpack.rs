@@ -218,7 +218,7 @@ mod tests {
         "env": {"client": "required", "server": "unsupported"},
         "downloads": ["https://cdn.modrinth.com/data/example.jar"],
         "fileSize": 12
-      }],
+      }, {\n        "path": "mods/example.jar",\n        "hashes": {"sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},\n        "downloads": ["https://cdn.modrinth.com/duplicate.jar"],\n        "fileSize": 1\n      }],
       "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.0"}
     }"#;
 
