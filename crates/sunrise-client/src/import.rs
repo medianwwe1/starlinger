@@ -103,7 +103,10 @@ pub fn classify(path: &Path) -> (Kind, String) {
     if let Some(prefix) = found("sunrise-mod.toml") {
         return (Kind::Mod, prefix);
     }
-    if ext == "smod" {
+    // Median’s Edge branded package extension. The on-disk package format remains the
+    // existing Sunrise mod archive; the extension is only an import alias, not a bytecode
+    // conversion or a claim that arbitrary Java jars are native mods.
+    if ext == "smod" || ext == "medimod" {
         return (Kind::Mod, String::new());
     }
     if let Some(prefix) = found("level.dat") {
