@@ -1,0 +1,110 @@
+# Median's Edge: Fabric bytecode bridge for the Rust game
+
+## Product requirement
+
+Keep the Rust game engine as the only world simulation and renderer while allowing imported Java Fabric mods to execute their mod logic against a compatibility API implemented by Median's Edge. Do not start or embed the Java Minecraft client. Do not silently convert a JAR into a native package and describe that as Java compatibility.
+
+This is a long-running compatibility project, not a one-commit feature. An imported JAR is not considered supported until its code has executed and its advertised feature has passed an in-game test on the Rust engine.
+
+## Non-negotiable architecture
+
+- Rust remains authoritative: world state, registries, entities, block entities, ticks, networking, rendering, audio, input, saves and world generation remain owned by the Rust game.
+- Java is a mod execution environment only. The bridge loads mod bytecode and calls mod entrypoints; it must not launch Mojang's Java game client or replace the Rust engine.
+- Fabric is an API contract to emulate. Fabric Loader lifecycle, metadata, entrypoints, dependency resolution, events, registries, networking and supported mixin transformations need explicit implementations or adapters.
+- A compatibility facade maps Java calls to Rust capabilities. Java-facing Minecraft/Fabric classes are API shims whose methods cross a narrow JNI/FFI boundary into Rust. Calls must be safe on the correct game thread.
+- Unknown classes, methods, mixins, access wideners, dependencies, bytecode versions and unsupported APIs must be reported before enabling a profile. Never drop them silently.
+- .medimod remains the native package format. Original .jar files remain intact in a Java-mod profile; they are not renamed to .medimod. A future .medimod may bundle a bridge port, metadata, assets and original-source references, but it must not disguise unexecuted Java code as a native mod.
+
+## Runtime investigation gate
+
+Before selecting the execution backend, prototype and benchmark on Android arm64:
+1. Verify whether Android ART can load D8-transformed mod bytecode through a dedicated class loader with the required Java language/library surface.
+2. Test a Fabric Loader-compatible lifecycle prototype without the Minecraft client.
+3. Identify required JVM APIs, invokedynamic/bootstrap methods, reflection, Unsafe, class transformation and Mixin requirements that ART cannot provide or that need a separate JVM.
+4. Compare an ART/Dex path with an embedded OpenJDK-compatible runtime. Choose only after a real mod entrypoint and callback execute on-device.
+5. Confirm compatibility with the Android NativeActivity, thread model, linker, ABI, app packaging and licensing constraints.
+
+A JVM alone does not solve compatibility. It executes bytecode; the Minecraft and Fabric classes called by that bytecode still need to exist and behave correctly.
+
+## Layered implementation
+
+### A. Import and profile model
+- Keep original JAR bytes and SHA-256 in a profile-specific java-mods directory.
+- Parse fabric.mod.json, nested JARs, entrypoints, environment, dependencies, access wideners, mixin configs, language adapters and declared Minecraft/Fabric versions.
+- Resolve exact game/API versions and dependency graphs before changing the profile.
+- Import Modrinth .mrpack and supported CurseForge/Prism exports into isolated profiles; preserve configs, overrides, resource packs, shader packs and all mod files.
+- Provide an import report with explicit blockers and a per-mod support state.
+
+### B. Java execution host
+- Implement deterministic start, stop, reload and crash handling.
+- Load mod classes in isolated profile class loaders; enforce dependency order and client/common separation.
+- Expose only versioned bridge interfaces across JNI. Keep callbacks, object handles and ownership rules explicit.
+- Marshal game mutations onto the Rust game thread; prohibit arbitrary background-thread mutation.
+- Keep Java exceptions and stack traces in the game's diagnostic log.
+
+### C. Fabric/Minecraft compatibility facade
+Implement by versioned API modules rather than one giant unversioned shim:
+- Fabric Loader metadata, entrypoints, lifecycle and environment APIs.
+- Event bus and callback registration.
+- Registries for blocks, items, entities, block entities, fluids, effects, particles, sounds, recipes and attributes.
+- World, level, chunk, block-state, item-stack, entity and player views backed by Rust handles.
+- Tick scheduling, commands, permissions and game rules.
+- Networking packet registration and serialization.
+- Resource reload, assets, localization, models, textures, animation and sound.
+- Rendering hooks, camera, HUD and renderer registration mapped to the Rust renderer.
+- Data loading, tags, loot, recipes, structures, biomes and world-generation hooks.
+- Access wideners and Mixin support only where transformations can be safely applied to the compatibility facade; arbitrary transformation of the Rust engine is not implied.
+
+### D. Rust adapters
+- Each facade API maps to a documented Rust capability and has a versioned contract.
+- Registrations are staged and validated before activation.
+- Runtime callbacks are budgeted and isolated; errors disable the offending mod callback/profile rather than corrupting world state.
+- Save data and network identifiers are namespaced by mod ID.
+- Client-only APIs cannot run on server/headless contexts.
+
+### E. Compatibility reporting
+Use distinct states:
+- Metadata valid: archive and manifest parsed.
+- Dependencies resolved: required dependencies and versions available.
+- Bytecode loadable: runtime loaded all required classes.
+- Entrypoints executed: Fabric lifecycle completed.
+- API coverage complete: all required API calls/mixins are implemented.
+- Feature tested: the mod's declared feature was exercised in the Rust game.
+- Blocked/unsupported: include exact missing classes, methods, mixins or capabilities.
+
+Only the final tested state may be described as gameplay-compatible.
+
+## First vertical slice
+
+Build one complete, testable path before claiming broad support:
+1. Profile import preserves a simple Java Fabric JAR and its metadata.
+2. The selected execution backend loads its class and invokes a real Fabric entrypoint.
+3. A Java mod registers one custom item through the compatibility facade.
+4. The Rust registry creates the item, exposes it to inventory and persists it in a save.
+5. A test verifies item registration, use, save/reload and clean shutdown on Android arm64.
+
+Then expand to blocks and block entities, events/ticks, entities and AI, world generation, networking, rendering/camera, dimensions and modpacks. Each feature needs a Java fixture mod and an automated Rust-side test.
+
+## Test matrix and acceptance criteria
+
+Maintain real fixture JARs for an entrypoint-only/library mod, custom item with use callback, custom block with state and block entity, custom entity with attributes and AI, biome/ore/structure/world-generation mod, client camera/HUD/renderer mod, networking mod, dimension mod, Mixin-heavy mod and multi-mod dependency pack.
+
+For each fixture record manifest parse, dependency resolution, class loading, entrypoint execution, callbacks, feature behavior, save/reload, performance cost, crash/log output and unsupported API list. Test on Android arm64 and desktop CI. A green APK build is not evidence of mod compatibility.
+
+## Performance and safety constraints
+
+- Keep hot world simulation and rendering in Rust; cross the language boundary for registration and mod callbacks, not per-pixel or per-vertex work.
+- Batch read-only snapshots and mutations where possible.
+- Put explicit budgets on callbacks and allocations; expose per-mod CPU/memory diagnostics.
+- Validate archive paths, cap decompressed sizes, verify hashes and reject malformed manifests.
+- Never execute imported code during archive inspection. Ask for confirmation before enabling a mod profile.
+
+## Current repository status
+
+The existing sunrise-port-pack pipeline inspects Java class files and carries over selected data/assets. The Android importer currently calls install_fabric_jar to convert compatible content into native Sunrise content. That is useful for data ports but does not execute arbitrary Fabric bytecode and is not the requested runtime bridge.
+
+The current Java supplied by sunrise-prepare is for the preparer; it is not a Java Minecraft runtime or a Fabric execution host. No feature in this document should be described as implemented until source code, tests and an Android build demonstrate it.
+
+## Delivery rule
+
+Do not publish an APK as the requested Java-mod-compatible release until the first vertical slice passes on a real Android arm64 device. Subsequent releases must publish the fixture test report and state exactly which API families are supported.
