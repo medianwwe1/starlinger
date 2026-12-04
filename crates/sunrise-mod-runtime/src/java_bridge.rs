@@ -143,11 +143,11 @@ impl BridgeHost {
     }
 
     pub fn process(&mut self, command: GuestCommand) -> Result<(), BridgeError> {
-        if self.state != Lifecycle::Started {
-            return Err(BridgeError::InvalidState { state: self.state, operation: "process guest command" });
-        }
         match command {
             GuestCommand::Register { kind, id, definition } => {
+                if self.state != Lifecycle::Started {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "register content" });
+                }
                 let namespace = validate_identifier(&id)?;
                 if namespace != self.mod_id {
                     return Err(BridgeError::ForeignNamespace { expected: self.mod_id.clone(), found: namespace });
@@ -159,16 +159,36 @@ impl BridgeHost {
                 self.registrations.insert(key, definition);
             }
             GuestCommand::Subscribe { event } => {
+                if self.state != Lifecycle::Started {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "subscribe to events" });
+                }
                 validate_identifier(&event)?;
                 self.subscriptions.insert(event);
             }
             GuestCommand::EmitEvent { event, payload } => {
+                if !matches!(self.state, Lifecycle::Started | Lifecycle::Ready) {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "emit an event" });
+                }
                 validate_identifier(&event)?;
                 self.enqueue(false, event, payload)?;
             }
-            GuestCommand::Log { level: _, message: _ } => {}
-            GuestCommand::Ready => self.state = Lifecycle::Ready,
-            GuestCommand::Fail { message: _ } => self.state = Lifecycle::Failed,
+            GuestCommand::Log { level: _, message: _ } => {
+                if !matches!(self.state, Lifecycle::Started | Lifecycle::Ready) {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "write a log message" });
+                }
+            }
+            GuestCommand::Ready => {
+                if self.state != Lifecycle::Started {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "mark ready" });
+                }
+                self.state = Lifecycle::Ready;
+            }
+            GuestCommand::Fail { message: _ } => {
+                if !matches!(self.state, Lifecycle::Started | Lifecycle::Ready) {
+                    return Err(BridgeError::InvalidState { state: self.state, operation: "fail" });
+                }
+                self.state = Lifecycle::Failed;
+            }
         }
         Ok(())
     }
