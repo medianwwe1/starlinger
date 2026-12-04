@@ -29,6 +29,7 @@ sunrise-mod-host = { path = "../sunrise-mod-host", default-features = false }
 # The packages of the native mod libraries the phone loads (android_lib.rs `native_libraries`).
 sunrise-mod-package = { path = "../sunrise-mod-package" }
 sunrise-mod-runtime = { path = "../sunrise-mod-runtime" }
+serde_json = "1"
 # Sunrise's own in-game parts Starling ships (android_lib.rs `register_parts`): the performance
 # overlay and auto-reconnect, as the official desktop game registers them. Not its telemetry, login or
 # updates.
