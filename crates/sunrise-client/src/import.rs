@@ -524,8 +524,44 @@ pub fn remove_modpack_profile(game_dir: &Path, id: &str) -> io::Result<()> {
 /// Downloads a Modrinth pack into a separate Java-mod profile. The original manifest and all
 /// verified JARs stay intact; the profile is inert until a Java/Fabric runtime is available.
 #[cfg(target_os = "android")]
+fn download_modpack_file(url: &str, filename: &str, expected_size: u64, sha512_expected: Option<&str>, sha1_expected: Option<&str>, folder: &Path) -> Result<(), String> {
+    use sha2::Digest;
+    use std::io::{Read, Write};
+    if !url.starts_with("https://") || url.len() > 4096 || url.chars().any(char::is_whitespace) { return Err("invalid HTTPS URL".into()); }
+    if sha512_expected.is_none() && sha1_expected.is_none() { return Err("missing file checksum".into()); }
+    if expected_size > (1u64 << 30) { return Err("file exceeds 1 GiB limit".into()); }
+    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let target = folder.join(filename);
+    let part = folder.join(format!(".{filename}.part"));
+    let result = (|| {
+        let response = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(90)).build().get(url).call().map_err(|e| format!("download failed: {e}"))?;
+        let mut reader = response.into_reader();
+        let mut output = fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut h512 = sha2::Sha512::new();
+        let mut h1 = sha1::Sha1::new();
+        let mut total = 0u64;
+        let mut buffer = [0u8; 65536];
+        loop {
+            let n = reader.read(&mut buffer).map_err(|e| format!("download interrupted: {e}"))?;
+            if n == 0 { break; }
+            total = total.checked_add(n as u64).ok_or("file size overflow")?;
+            if total > expected_size || total > (1u64 << 30) { return Err("download exceeds declared size".into()); }
+            h512.update(&buffer[..n]); h1.update(&buffer[..n]);
+            output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        }
+        if total != expected_size { return Err(format!("size mismatch: expected {expected_size}, got {total}")); }
+        let hex = |b: &[u8]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+        if let Some(want) = sha512_expected { if !hex(&h512.finalize()).eq_ignore_ascii_case(want) { return Err("SHA-512 mismatch".into()); } }
+        else if let Some(want) = sha1_expected { if !hex(&h1.finalize()).eq_ignore_ascii_case(want) { return Err("SHA-1 mismatch".into()); } }
+        output.sync_all().map_err(|e| e.to_string())?; drop(output);
+        fs::rename(&part, &target).map_err(|e| e.to_string())?; Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_file(&part); }
+    result
+}
+
+#[cfg(target_os = "android")]
 fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
-    use crate::ha_launcher::browser::{download, FileRef};
     use sunrise_mod_package::mrpack::Modpack;
 
     let pack = Modpack::read(path).map_err(|e| format!("{name} is not a valid Modrinth pack: {e}"))?;
@@ -572,20 +608,8 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
             let mut last_error = None;
             let mut downloaded = false;
             for url in &file.downloads {
-                let reference = FileRef {
-                    url: url.clone(),
-                    name: filename.clone(),
-                    size: file.file_size,
-                    sha512: file.hashes.sha512.clone(),
-                    sha256: None,
-                    sha1: file.hashes.sha1.clone(),
-                    primary: true,
-                };
-                match download::fetch_external(&reference, &folder, &|_| {}) {
-                    Ok(_) => {
-                        downloaded = true;
-                        break;
-                    }
+                match download_modpack_file(url, &filename, file.file_size, file.hashes.sha512.as_deref(), file.hashes.sha1.as_deref(), &folder) {
+                    Ok(()) => { downloaded = true; break; }
                     Err(error) => last_error = Some(error),
                 }
             }
@@ -727,7 +751,7 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
         }
     }
     let platform = std::collections::BTreeMap::from([
-        ("minecraft".to_owned(), crate::ha_launcher::browser::GAME.to_owned()),
+        ("minecraft".to_owned(), "26.3".to_owned()),
     ]);
     let resolution = sunrise_mod_package::fabric::resolve_with_platform(&inspected, &platform);
     let missing: Vec<&str> = resolution.missing_required.iter()
