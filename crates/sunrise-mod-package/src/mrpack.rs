@@ -108,9 +108,11 @@ impl Manifest {
             }
             let sha1_ok = file.hashes.sha1.as_deref().is_some_and(valid_hex::<40>);
             let sha512_ok = file.hashes.sha512.as_deref().is_some_and(valid_hex::<128>);
-            if !sha1_ok && !sha512_ok {
+            let invalid_sha1 = file.hashes.sha1.as_deref().is_some_and(|hash| !valid_hex::<40>(hash));
+            let invalid_sha512 = file.hashes.sha512.as_deref().is_some_and(|hash| !valid_hex::<128>(hash));
+            if (!sha1_ok && !sha512_ok) || invalid_sha1 || invalid_sha512 {
                 return Err(format!(
-                    "{} must provide a valid SHA-1 or SHA-512 hash",
+                    "{} must provide valid SHA-1/SHA-512 hashes when present, and at least one hash",
                     file.path
                 ));
             }
