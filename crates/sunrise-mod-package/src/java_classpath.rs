@@ -21,7 +21,7 @@ pub struct PlannedEntrypoint { pub mod_id: String, pub key: String, pub class: S
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct PlannedMixin { pub mod_id: String, pub declaration: serde_json::Value }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct PlannedAccessWidener { pub mod_id: String, pub path: String }
+pub struct PlannedAccessWidener { pub mod_id: String, pub jar: String, pub path: String }
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct ClasspathPlan {
     pub schema_version: u32,
@@ -37,7 +37,7 @@ pub struct ClasspathPlan {
 pub enum PlanError {
     DuplicateMod(String), ArtifactIdentity(String), UnsafePath(String), MissingRequired(String),
     IncompatibleRequired(String), Conflicts(String), DependencyCycle(String),
-    UnsupportedEnvironment(String), MissingAccessWidener(String),
+    UnsupportedEnvironment(String), MissingArtifact(String),
 }
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,7 +50,6 @@ impl std::fmt::Display for PlanError {
             Self::Conflicts(id) => write!(f, "Fabric mod conflict: {id}"),
             Self::DependencyCycle(id) => write!(f, "Fabric dependency cycle: {id}"),
             Self::UnsupportedEnvironment(id) => write!(f, "Fabric mod is not available on the client: {id}"),
-            Self::MissingAccessWidener(id) => write!(f, "declared access widener is not present: {id}"),
             Self::MissingArtifact(path) => write!(f, "Fabric profile artifact is missing or unsafe: {path}"),
         }
     }
@@ -193,7 +192,7 @@ pub fn build_classpath_plan(artifacts: &[ModArtifact], game_version: &str, loade
             mixins.push(PlannedMixin { mod_id: id.clone(), declaration: declaration.clone() });
         }
         if let Some(path) = &artifact.metadata.access_widener {
-            access_wideners.push(PlannedAccessWidener { mod_id: id.clone(), path: path.clone() });
+            access_wideners.push(PlannedAccessWidener { mod_id: id.clone(), jar: artifact.jar.clone(), path: path.clone() });
         }
     }
     Ok(ClasspathPlan {
