@@ -25,6 +25,8 @@ pub mod icon;
 pub mod index;
 pub mod install_lock;
 pub mod internals;
+/// Deterministic Fabric classpath and entrypoint plan for the future Java guest.
+pub mod java_classpath;
 pub mod library_identity;
 #[cfg(all(
     feature = "runtime-process",
