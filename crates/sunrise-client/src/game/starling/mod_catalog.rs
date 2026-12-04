@@ -21,8 +21,9 @@ use sunrise_client::{
 };
 use winit::event::{Touch, TouchPhase};
 
-const SHELVES: [(Shelf, &str); 3] = [
-    (Shelf::Mods, "Mods"),
+const SHELVES: [(Shelf, &str); 4] = [
+    (Shelf::Mods, "Native Mods"),
+    (Shelf::JavaMods, "Java Mods"),
     (Shelf::ResourcePacks, "Resource packs"),
     (Shelf::ShaderPacks, "Shader packs"),
 ];
@@ -225,7 +226,8 @@ fn content_h(rows: usize) -> f32 {
 /// What the last line says while a page is on its way.
 fn loading_line(shelf: Shelf, first: bool) -> String {
     let what = match shelf {
-        Shelf::Mods => "mods",
+        Shelf::Mods => "native mods",
+        Shelf::JavaMods => "Java mods",
         Shelf::ResourcePacks => "resource packs",
         Shelf::ShaderPacks => "shader packs",
     };
