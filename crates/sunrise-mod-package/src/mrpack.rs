@@ -189,6 +189,9 @@ impl Modpack {
             if total > MAX_TOTAL {
                 return Err("overrides exceed the total size limit".into());
             }
+            if overrides.len() >= MAX_FILES {
+                return Err("too many override files".into());
+            }
             overrides.push(relative.to_owned());
         }
         overrides.sort();
