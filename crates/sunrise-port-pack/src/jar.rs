@@ -1078,9 +1078,12 @@ mod inspect_code_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature.jar");
-        let block = crate::classes::tests_support::class_file(
+        let block = crate::classes::tests_support::class_with(
             "example/CustomBlock",
             "net/minecraft/world/level/block/Block",
+            &["useWithoutItem"],
+            &[],
+            false,
         );
         let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
         archive.start_file("example/CustomBlock.class", zip::write::SimpleFileOptions::default()).unwrap();
