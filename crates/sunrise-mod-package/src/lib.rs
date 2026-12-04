@@ -7,6 +7,8 @@ pub mod content;
 pub mod dependencies;
 pub mod durable;
 pub mod enabled;
+/// Fabric metadata inspection for Java-mod preflight; this does not execute bytecode.
+pub mod fabric;
 pub mod extension_tags;
 pub mod game_identity;
 #[cfg(all(
