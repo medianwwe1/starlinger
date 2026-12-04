@@ -858,6 +858,15 @@ mod tests {
                 "",
             ),
             (
+                "cozy.mrpack",
+                &[(
+                    "modrinth.index.json",
+                    br#"{\"formatVersion\":1,\"game\":\"minecraft\",\"versionId\":\"cozy\",\"name\":\"Cozy\",\"files\":[],\"dependencies\":{\"minecraft\":\"26.3\"}}"#,
+                )],
+                Kind::Modpack,
+                "",
+            ),
+            (
                 "driver.adpkg",
                 &[
                     (
