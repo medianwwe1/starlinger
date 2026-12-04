@@ -582,7 +582,7 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     let mixin_configs = sunrise_mod_package::fabric_transform::read_mixin_configs(path, &metadata.mixins)
         .map_err(|e| format!("{name} has invalid Mixin configuration: {e}"))?;
     let access_widener = metadata.access_widener.as_deref()
-        .map(|path| sunrise_mod_package::fabric_transform::read_access_widener(path, path))
+        .map(|aw_path| sunrise_mod_package::fabric_transform::read_access_widener(path, aw_path))
         .transpose()
         .map_err(|e| format!("{name} has invalid access widener: {e}"))?;
 
