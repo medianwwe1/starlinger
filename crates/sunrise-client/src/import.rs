@@ -527,7 +527,10 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
     })();
 
     if let Err(error) = result {
-        let _ = fs::remove_dir_all(&staging);
+        // If override rollback could not restore a replaced file, keep its recovery directory.
+        if !error.contains("recovery files kept at") {
+            let _ = fs::remove_dir_all(&staging);
+        }
         return Err(format!("could not import {name}: {error}"));
     }
     let had_profile = match fs::symlink_metadata(&target) {
