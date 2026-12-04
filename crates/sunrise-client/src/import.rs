@@ -450,6 +450,7 @@ pub struct ModpackProfile {
     pub name: String,
     pub summary: String,
     pub minecraft_version: String,
+    pub dependencies: std::collections::BTreeMap<String, String>,
     pub mod_count: usize,
     pub directory: PathBuf,
 }
@@ -484,6 +485,7 @@ pub fn list_modpack_profiles(game_dir: &Path) -> io::Result<Vec<ModpackProfile>>
             name: manifest.name,
             summary: manifest.summary,
             minecraft_version: manifest.dependencies.get("minecraft").cloned().unwrap_or_default(),
+            dependencies: manifest.dependencies.clone(),
             mod_count: manifest.files.len(),
             directory: path,
         });
@@ -908,6 +910,7 @@ mod tests {
         assert_eq!(profiles[0].id, "cozy");
         assert_eq!(profiles[0].name, "Cozy Pack");
         assert_eq!(profiles[0].minecraft_version, "26.3");
+        assert_eq!(profiles[0].dependencies.get("minecraft").map(String::as_str), Some("26.3"));
         assert!(remove_modpack_profile(&dir, "../cozy").is_err());
         remove_modpack_profile(&dir, "cozy").unwrap();
         assert!(!profile.exists());
