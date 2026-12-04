@@ -618,8 +618,15 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
             }
         }
     }
-    let resolution = sunrise_mod_package::fabric::resolve_required(&inspected);
+    let platform = std::collections::BTreeMap::from([
+        ("minecraft".to_owned(), crate::ha_launcher::browser::GAME.to_owned()),
+    ]);
+    let resolution = sunrise_mod_package::fabric::resolve_with_platform(&inspected, &platform);
     let missing: Vec<&str> = resolution.missing_required.iter()
+        .filter(|issue| issue.owner == metadata.id)
+        .map(|issue| issue.dependency.as_str())
+        .collect();
+    let incompatible: Vec<&str> = resolution.incompatible_required.iter()
         .filter(|issue| issue.owner == metadata.id)
         .map(|issue| issue.dependency.as_str())
         .collect();
@@ -627,13 +634,17 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
         .filter(|issue| issue.owner == metadata.id)
         .map(|issue| issue.dependency.as_str())
         .collect();
-    let dependency_note = if !missing.is_empty() {
-        format!(" Missing required mods: {} (version ranges are recorded but not checked).", missing.join(", "))
-    } else if !conflicts.is_empty() {
-        format!(" Declares conflicts with installed mods: {}.", conflicts.join(", "))
-    } else {
-        String::new()
-    };
+    let mut notes = Vec::new();
+    if !missing.is_empty() {
+        notes.push(format!("Missing required mods: {}", missing.join(", ")));
+    }
+    if !incompatible.is_empty() {
+        notes.push(format!("Installed versions do not satisfy: {}", incompatible.join(", ")));
+    }
+    if !conflicts.is_empty() {
+        notes.push(format!("Declares conflicts with installed mods: {}", conflicts.join(", ")));
+    }
+    let dependency_note = if notes.is_empty() { String::new() } else { format!(" {}", notes.join(". ") + ".") };
     let entrypoint_count: usize = metadata.entrypoints.values().map(Vec::len).sum();
     Ok(Installed {
         kind: Kind::Mod,
