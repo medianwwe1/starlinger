@@ -1065,3 +1065,33 @@ another line"}]"#,
         assert_eq!((c.classes, c.mixin_configs), (1, 1));
     }
 }
+
+
+#[cfg(test)]
+mod inspect_code_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn inspects_java_feature_classes_without_executing_them() {
+        let dir = std::env::temp_dir().join(format!("sunrise-jar-code-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature.jar");
+        let block = crate::classes::tests_support::class_file(
+            "example/CustomBlock",
+            "net/minecraft/world/level/block/Block",
+        );
+        let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        archive.start_file("example/CustomBlock.class", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(&block).unwrap();
+        archive.start_file("assets/example/textures/block.png", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"not a class").unwrap();
+        archive.finish().unwrap();
+
+        let report = inspect_code(&path).unwrap();
+        assert_eq!(report.classes, 1);
+        assert_eq!(report.features.get(&crate::classes::Feature::BlockBehaviour), Some(&1));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
