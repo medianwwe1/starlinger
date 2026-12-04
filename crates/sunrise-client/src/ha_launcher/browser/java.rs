@@ -253,13 +253,18 @@ impl Job<'_> {
         copy_dir(&carry, &part).inspect_err(|_| {
             let _ = fs::remove_dir_all(&part);
         })?;
-        if let Some(old) = &old {
-            let _ = fs::remove_dir_all(home.join(&old.file));
-            if old.file != relative {
-                let _ = set_enabled(home, old.file.trim_start_matches("sunrise-mods/"), false);
+        replace_directory(&part, &target)?;
+        if let Some(old) = &old
+            && old.file != relative
+        {
+            let old_path = home.join(&old.file);
+            if old_path.is_dir() {
+                let _ = fs::remove_dir_all(old_path);
+            } else {
+                let _ = fs::remove_file(old_path);
             }
+            let _ = set_enabled(home, old.file.trim_start_matches("sunrise-mods/"), false);
         }
-        fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
         set_enabled(home, &check.mod_id, true)?;
         let (algo, hash) = file.checksum().expect("checked files have one");
         let entry = Entry {
@@ -286,6 +291,47 @@ impl Job<'_> {
     }
 }
 
+/// Commit a staged mod directory without deleting the working copy first.
+/// If the final rename fails, restore the previous directory.
+fn replace_directory(staged: &Path, target: &Path) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("{} has no parent folder.", target.display()))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name.", target.display()))?
+        .to_string_lossy();
+    let mut backup = parent.join(format!(".{name}.backup"));
+    let mut suffix = 2u32;
+    while backup.exists() {
+        backup = parent.join(format!(".{name}.backup-{suffix}"));
+        suffix = suffix.saturating_add(1);
+    }
+
+    let had_previous = target.exists();
+    if had_previous {
+        fs::rename(target, &backup)
+            .map_err(|e| format!("could not preserve the current mod {}: {e}", target.display()))?;
+    }
+    if let Err(error) = fs::rename(staged, target) {
+        if had_previous {
+            if let Err(restore) = fs::rename(&backup, target) {
+                return Err(format!(
+                    "could not install {}: {error}; restoring the previous mod also failed: {restore}. Previous files remain at {}",
+                    target.display(),
+                    backup.display()
+                ));
+            }
+        }
+        return Err(format!("could not install {}: {error}", target.display()));
+    }
+    if had_previous {
+        fs::remove_dir_all(&backup)
+            .map_err(|e| format!("installed {}, but could not remove backup {}: {e}", target.display(), backup.display()))?;
+    }
+    Ok(())
+}
+
 /// Removes an installed mod's folder and turns it off.
 pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
     let Some(id) = entry.file.strip_prefix("sunrise-mods/") else {
@@ -309,6 +355,27 @@ pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_a_mod_keeps_the_previous_copy_until_the_new_one_is_committed() {
+        let home = std::env::temp_dir().join(format!("sunrise-java-replace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let mods = home.join(MODS_DIR);
+        let target = mods.join("example");
+        let staged = mods.join(".example.part");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(target.join("old.txt"), b"old").unwrap();
+        fs::write(staged.join("new.txt"), b"new").unwrap();
+
+        replace_directory(&staged, &target).unwrap();
+
+        assert!(!target.join("old.txt").exists());
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"new");
+        assert!(!staged.exists());
+        assert!(!mods.join(".example.backup").exists());
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn the_on_list_keeps_other_lines() {
