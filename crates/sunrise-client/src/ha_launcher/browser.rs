@@ -281,11 +281,15 @@ pub const CURSEFORGE_SOON: &str = "CurseForge support is coming soon.";
 pub const SHADERS_ON_SUNRISE: &str =
     "Sunrise's shader packs are on Sunrise's registry: pick Sunrise.";
 
-/// The sources this launcher uses: Modrinth and Sunrise's registry. CurseForge support is coming
-/// soon: its API needs a paid key, so no search or install goes to it; `curseforge` is kept for
-/// then.
+/// The sources this launcher can use. CurseForge is included when its official API key is
+/// configured at build time or in the process environment; it is never queried without a key.
 pub fn sources() -> Vec<Box<dyn Source>> {
-    vec![Box::new(modrinth::Modrinth), Box::new(sunrise::Registry)]
+    let mut sources: Vec<Box<dyn Source>> =
+        vec![Box::new(modrinth::Modrinth), Box::new(sunrise::Registry)];
+    if let Some(curseforge) = curseforge::CurseForge::from_env() {
+        sources.push(Box::new(curseforge));
+    }
+    sources
 }
 
 /// The source of that id, when this launcher can use it.
