@@ -6,6 +6,8 @@ pub mod byte_channel;
 pub mod capability_generations;
 /// Authoritative list of engine-owned `sunrise:` custom-payload channels.
 pub mod engine_channels;
+/// Versioned, bounded protocol for a future Java/ART mod guest.
+pub mod java_bridge;
 /// Load-owned registry names and numeric slots, without game or API key types.
 pub mod registry_keys;
 
