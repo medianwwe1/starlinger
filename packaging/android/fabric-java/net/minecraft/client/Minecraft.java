@@ -8,14 +8,22 @@ public final class Minecraft {
     private final Queue<Runnable> tasks = new ConcurrentLinkedQueue<>();
     private volatile Thread gameThread;
 
-    private Minecraft() { }
+    private Minecraft() {
+        gameThread = Thread.currentThread();
+    }
 
     public static Minecraft getInstance() {
         return INSTANCE;
     }
 
+    private volatile boolean paused;
+
     public boolean isPaused() {
-        return false;
+        return paused;
+    }
+
+    public void setPaused(boolean paused) {
+        this.paused = paused;
     }
 
     public boolean isSameThread() {

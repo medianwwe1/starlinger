@@ -162,7 +162,7 @@ public class StarlingActivity extends NativeActivity {
         }
         if (complete) {
             try (BufferedReader reader = new BufferedReader(new FileReader(new File(root, "fabric-runtime.version")))) {
-                if ("0.20.1-median-edge-5".equals(reader.readLine())) return;
+                if ("0.20.1-median-edge-6".equals(reader.readLine())) return;
             } catch (Exception ignored) {
             }
         }

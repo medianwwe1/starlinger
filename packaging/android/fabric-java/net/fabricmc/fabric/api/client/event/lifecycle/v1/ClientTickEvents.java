@@ -33,8 +33,9 @@ public final class ClientTickEvents {
         void onEndTick(ClientLevel level);
     }
 
-    public static void fireStart() {
+    public static void fireStart(boolean paused) {
         Minecraft client = Minecraft.getInstance();
+        client.setPaused(paused);
         client.runTasks();
         START_CLIENT_TICK.invoker().onStartTick(client);
     }

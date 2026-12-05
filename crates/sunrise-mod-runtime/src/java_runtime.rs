@@ -270,7 +270,7 @@ pub fn start_and_launch_fabric(
 
 
 /// Dispatch Fabric API client tick events into the class loader initialized by Knot.
-pub fn fire_client_tick(start: bool) -> Result<(), String> {
+pub fn fire_client_tick(start: bool, paused: bool) -> Result<(), String> {
     let Some(state) = JVM.get() else {
         return Ok(());
     };
@@ -289,12 +289,22 @@ pub fn fire_client_tick(start: bool) -> Result<(), String> {
         .attach_current_thread()
         .map_err(|error| format!("Cannot attach game tick thread to Fabric: {error}"))?;
     let method = if start { "fireClientTickStart" } else { "fireClientTickEnd" };
-    if let Err(error) = env.call_static_method(
-        "io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider",
-        method,
-        "()V",
-        &[],
-    ) {
+    let result = if start {
+        env.call_static_method(
+            "io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider",
+            method,
+            "(Z)V",
+            &[jni::objects::JValue::Bool(paused as jni::sys::jboolean)],
+        )
+    } else {
+        env.call_static_method(
+            "io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider",
+            method,
+            "()V",
+            &[],
+        )
+    };
+    if let Err(error) = result {
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
             let _ = env.exception_clear();

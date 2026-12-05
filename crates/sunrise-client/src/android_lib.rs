@@ -225,7 +225,7 @@ fn start_java_mod_runtime() {
     ];
     if !loader_jar.is_file() || !provider_jar.is_file()
         || std::fs::read_to_string(fabric_runtime.join("fabric-runtime.version"))
-            .map(|version| version.trim() != "0.20.1-median-edge-5")
+            .map(|version| version.trim() != "0.20.1-median-edge-6")
             .unwrap_or(true)
         || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
     {

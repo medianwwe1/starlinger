@@ -162,20 +162,33 @@ public final class MedianFabricGameProvider implements GameProvider {
     }
 
     public static void fireClientTickStart() {
-        invokeClientTick("fireStart");
+        fireClientTickStart(false);
+    }
+
+    public static void fireClientTickStart(boolean paused) {
+        invokeClientTick("fireStart", paused);
     }
 
     public static void fireClientTickEnd() {
-        invokeClientTick("fireEnd");
-    }
-
-    private static void invokeClientTick(String method) {
         ClassLoader loader = fabricClassLoader;
         if (loader == null) return;
         try {
             Class<?> events = Class.forName(
                     "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents", true, loader);
-            events.getMethod(method).invoke(null);
+            events.getMethod("fireEnd").invoke(null);
+        } catch (ClassNotFoundException ignored) {
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Fabric client tick event dispatch failed", error);
+        }
+    }
+
+    private static void invokeClientTick(String method, boolean paused) {
+        ClassLoader loader = fabricClassLoader;
+        if (loader == null) return;
+        try {
+            Class<?> events = Class.forName(
+                    "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents", true, loader);
+            events.getMethod(method, boolean.class).invoke(null, paused);
         } catch (ClassNotFoundException ignored) {
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException("Fabric client tick event dispatch failed", error);
