@@ -58,6 +58,7 @@ public final class LoaderSmokeMod implements ModInitializer {
     public interface PhaseListener { void call(); }
     public interface DecisionListener { boolean allow(); }
     public interface UntilListener { String call(); }
+    public interface ChainListener { int apply(int value, int increment); }
     public void onInitialize() {
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
         try {
@@ -106,6 +107,31 @@ public final class LoaderSmokeMod implements ModInitializer {
         until.register(() -> "LATE");
         if (!"STOP".equals(until.invoker().call()))
             throw new AssertionError("Fabric invokerUntil behavior failed");
+
+        Event<ChainListener> chain = EventFactory.create(ChainListener.class, EventFactory.Behavior.CHAIN);
+        chain.register((value, increment) -> value + increment);
+        chain.register((value, increment) -> value + increment * 2);
+        if (chain.invoker().apply(3, 4) != 15)
+            throw new AssertionError("Fabric CHAIN behavior failed");
+
+        Event<Runnable> suppressed = EventFactory.create(Runnable.class,
+            EventFactory.Behavior.INVOKE_ALL, EventFactory.ExceptionHandling.SUPPRESS);
+        AtomicInteger afterFailure = new AtomicInteger();
+        suppressed.register(() -> { throw new IllegalStateException("expected listener failure"); });
+        suppressed.register(afterFailure::incrementAndGet);
+        suppressed.invoker().run();
+        if (afterFailure.get() != 1)
+            throw new AssertionError("Fabric exception suppression did not continue dispatch");
+
+        try {
+            phased.addPhaseOrdering(Event.DEFAULT_PHASE, Identifier.fromNamespaceAndPath("median", "early"));
+            throw new AssertionError("Cyclic event phase ordering was accepted");
+        } catch (IllegalArgumentException expected) {
+        }
+        order.clear();
+        phased.invoker().call();
+        if (!order.equals(java.util.Arrays.asList("early", "default")))
+            throw new AssertionError("Rejected phase cycle corrupted the event order");
 
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }

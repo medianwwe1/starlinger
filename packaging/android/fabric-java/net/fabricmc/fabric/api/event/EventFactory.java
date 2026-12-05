@@ -146,7 +146,8 @@ public final class EventFactory {
             if (!called.equals(method)) throw new UnsupportedOperationException("Unexpected event method: " + called);
             Object[] callArgs = args == null ? new Object[0] : args.clone();
             Object result = behavior == Behavior.STOP_ON_FALSE || behavior == Behavior.ALL_TRUE ? Boolean.TRUE
-                    : behavior == Behavior.STOP_ON_TRUE || behavior == Behavior.ANY_TRUE ? Boolean.FALSE : passValue;
+                    : behavior == Behavior.STOP_ON_TRUE || behavior == Behavior.ANY_TRUE ? Boolean.FALSE
+                    : behavior == Behavior.CHAIN && callArgs.length > 0 ? callArgs[0] : passValue;
             Exception firstFailure = null;
             for (T listener : snapshot) {
                 if (behavior == Behavior.CHAIN && callArgs.length > 0) callArgs[0] = result;
