@@ -32,8 +32,8 @@ const PROBE_CLASS: &[u8] = &[
 
 type CreateJavaVm = unsafe extern "system" fn(
     *mut *mut jni::sys::JavaVM,
-    *mut *mut jni::sys::JNIEnv,
-    *mut jni::sys::JavaVMInitArgs,
+    *mut *mut c_void,
+    *mut c_void,
 ) -> jni::sys::jint;
 
 struct EmbeddedJvm {
@@ -127,7 +127,7 @@ impl EmbeddedJvm {
         };
         let mut raw_vm = std::ptr::null_mut::<jni::sys::JavaVM>();
         let mut raw_env = std::ptr::null_mut::<jni::sys::JNIEnv>();
-        let status = unsafe { create_vm(&mut raw_vm, &mut raw_env, &mut args) };
+        let status = unsafe { create_vm(&mut raw_vm, &mut raw_env as *mut *mut jni::sys::JNIEnv as *mut *mut c_void, &mut args as *mut jni::sys::JavaVMInitArgs as *mut c_void) };
         if status != 0 || raw_vm.is_null() || raw_env.is_null() {
             return Err(format!("OpenJDK could not create its embedded VM (JNI status {status})"));
         }

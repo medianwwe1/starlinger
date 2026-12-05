@@ -6,8 +6,11 @@ pub mod byte_channel;
 pub mod capability_generations;
 /// Authoritative list of engine-owned `sunrise:` custom-payload channels.
 pub mod engine_channels;
-/// Versioned, bounded protocol for a future Java/ART mod guest.
+/// Versioned, bounded protocol between Java mods and the Rust game.
 pub mod java_bridge;
+/// In-process OpenJDK host and real Java bytecode execution probe (Android and Linux).
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub mod java_runtime;
 /// Load-owned registry names and numeric slots, without game or API key types.
 pub mod registry_keys;
 

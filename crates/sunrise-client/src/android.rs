@@ -231,7 +231,7 @@ fn clipboard_get() -> Option<String> {
 
 /// The folder Android extracted the APK's libraries to (ApplicationInfo.nativeLibraryDir), where
 /// the Java launchers are.
-pub(crate) fn library_dir() -> Option<PathBuf> {
+pub fn library_dir() -> Option<PathBuf> {
     with_activity(|env, activity| {
         let info = env
             .call_method(
