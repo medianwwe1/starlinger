@@ -468,6 +468,11 @@ pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
     };
     let id = id.strip_suffix(".jar").unwrap_or(id);
     let path = home.join(&entry.file);
+    let fallback_runtime_id = if path.is_file() {
+        sunrise_mod_package::fabric::Metadata::from_jar(&path).ok().map(|metadata| metadata.id)
+    } else {
+        None
+    };
     let removed = if path.is_dir() {
         fs::remove_dir_all(&path)
     } else {
@@ -480,6 +485,11 @@ pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
     }
     set_enabled(home, id, false)?;
     remove_runtime_artifact(home, id);
+    if let Some(runtime_id) = fallback_runtime_id {
+        if runtime_id != id {
+            remove_runtime_artifact(home, &runtime_id);
+        }
+    }
     Ok(())
 }
 
