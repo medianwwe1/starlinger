@@ -473,5 +473,5 @@ fn digest_file<D: Digest + Default>(path: &std::path::Path) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
