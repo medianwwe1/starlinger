@@ -234,6 +234,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn serializes_extended_fabric_registry_categories() {
+        let kinds = [
+            RegistryKind::BlockState, RegistryKind::ItemGroup, RegistryKind::EntityAttribute,
+            RegistryKind::SoundEvent, RegistryKind::DimensionType, RegistryKind::ChunkGenerator,
+            RegistryKind::Carver, RegistryKind::StructurePiece, RegistryKind::StructureSet,
+            RegistryKind::PlacementModifier, RegistryKind::WorldPreset, RegistryKind::RecipeSerializer,
+            RegistryKind::LootTable, RegistryKind::LootCondition, RegistryKind::LootFunction,
+            RegistryKind::Tag, RegistryKind::DataComponent, RegistryKind::KeyBinding,
+            RegistryKind::Screen, RegistryKind::ConfigScreen, RegistryKind::HudElement,
+            RegistryKind::RenderLayer, RegistryKind::Model, RegistryKind::Animation,
+            RegistryKind::Camera, RegistryKind::NetworkChannel,
+        ];
+        for kind in kinds {
+            let encoded = serde_json::to_string(&kind).unwrap();
+            let decoded: RegistryKind = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, kind);
+        }
+    }
+
+    #[test]
     fn validates_mod_owned_registrations_and_freezes_after_ready() {
         let mut host = BridgeHost::new("example").unwrap();
         host.start().unwrap();
