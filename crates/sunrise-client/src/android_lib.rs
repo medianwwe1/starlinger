@@ -84,9 +84,8 @@ fn start(startup: sunrise_client::entry::Startup) {
 }
 
 
-/// Starts the embedded OpenJDK runtime when this profile has imported Fabric JARs.
-/// This executes a real bytecode probe and prepares the mod JARs as the VM classpath;
-/// Fabric Loader and Minecraft API integration are separate implementation steps.
+/// Starts the embedded OpenJDK runtime and Fabric Loader for imported Fabric JARs.
+/// Knot discovers mods from java-mods, applies Mixin and class tweakers, then invokes entrypoints.
 fn start_java_mod_runtime() {
     use std::path::PathBuf;
 
@@ -109,7 +108,7 @@ fn start_java_mod_runtime() {
     }
     match sunrise_mod_package::fabric_preflight::validate_transform_resources(&profile, &artifacts) {
         Ok(report) => log::info!(
-            "Fabric preflight: validated {} Mixin config(s), {} Mixin class(es), and {} access-widener rule(s). Class transformation is not active yet.",
+            "Fabric preflight: validated {} Mixin config(s), {} Mixin class(es), and {} access-widener rule(s); Knot will apply transformations before mod entrypoints.",
             report.mixin_configs,
             report.mixin_classes,
             report.access_widener_rules,
@@ -225,6 +224,9 @@ fn start_java_mod_runtime() {
         "sponge-mixin-0.17.5+mixin.0.8.7.jar",
     ];
     if !loader_jar.is_file() || !provider_jar.is_file()
+        || std::fs::read_to_string(fabric_runtime.join("fabric-runtime.version"))
+            .map(|version| version.trim() != "0.20.1-median-edge-2")
+            .unwrap_or(true)
         || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
     {
         log::warn!("Fabric runtime: packaged Loader, provider, or transformation libraries are missing");

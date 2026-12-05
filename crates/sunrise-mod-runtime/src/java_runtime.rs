@@ -237,6 +237,11 @@ pub fn start_and_launch_fabric(
         format!("-Dmedian.fabric.gameDir={}", game_dir.display()),
         format!("-Dmedian.fabric.providerJar={}", provider_jar.display()),
         "-Dmedian.fabric.gameVersion=26.3".to_owned(),
+        "-Dfabric.skipMcProvider=true".to_owned(),
+        "-Dfabric.gameMappingNamespace=named".to_owned(),
+        "-Dfabric.runtimeMappingNamespace=named".to_owned(),
+        "-Dfabric.defaultModDistributionNamespace=named".to_owned(),
+        "-Dfabric.side=client".to_owned(),
     ];
     let state = JVM.get_or_init(|| Mutex::new(None));
     let mut state = state

@@ -51,6 +51,8 @@ import android.system.ErrnoException;
 import android.system.Os;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.IOException;
 import java.util.zip.ZipEntry;
@@ -147,7 +149,7 @@ public class StarlingActivity extends NativeActivity {
         File loader = new File(root, "fabric-loader.jar");
         File provider = new File(root, "median-edge-fabric-provider.jar");
         String[] required = {
-                "fabric-loader.jar", "median-edge-fabric-provider.jar", "asm-9.10.1.jar",
+                "fabric-runtime.version", "fabric-loader.jar", "median-edge-fabric-provider.jar", "asm-9.10.1.jar",
                 "asm-analysis-9.10.1.jar", "asm-commons-9.10.1.jar", "asm-tree-9.10.1.jar",
                 "asm-util-9.10.1.jar", "sponge-mixin-0.17.5+mixin.0.8.7.jar"
         };
@@ -158,7 +160,12 @@ public class StarlingActivity extends NativeActivity {
                 break;
             }
         }
-        if (complete) return;
+        if (complete) {
+            try (BufferedReader reader = new BufferedReader(new FileReader(new File(root, "fabric-runtime.version")))) {
+                if ("0.20.1-median-edge-2".equals(reader.readLine())) return;
+            } catch (Exception ignored) {
+            }
+        }
 
         File staging = new File(getFilesDir(), "fabric-runtime-staging");
         deleteTree(staging);
@@ -177,6 +184,7 @@ public class StarlingActivity extends NativeActivity {
                 if (entry.isDirectory() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                         || !(name.equals("fabric-loader.jar")
                         || name.equals("median-edge-fabric-provider.jar")
+                        || name.equals("fabric-runtime.version")
                         || name.equals("asm-9.10.1.jar")
                         || name.equals("asm-analysis-9.10.1.jar")
                         || name.equals("asm-commons-9.10.1.jar")

@@ -174,11 +174,11 @@ public final class MedianFabricGameProvider implements GameProvider {
 
     @Override
     public String getRuntimeNamespace(String defaultNamespace) {
-        return defaultNamespace;
+        return "named";
     }
 
     @Override
     public String getDefaultModDistributionNamespace(String defaultNamespace) {
-        return defaultNamespace;
+        return "named";
     }
 }
