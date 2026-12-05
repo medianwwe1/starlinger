@@ -2298,6 +2298,7 @@ fn install_modrinth_jar_fallback(
     } else {
         slug
     };
+    let runtime_id = browser::java::install_runtime_artifact_from_jar(&downloaded, home)?;
     let relative = format!("sunrise-mods/{slug}.jar");
     let target = home.join(&relative);
     if let Some(parent) = target.parent() {
