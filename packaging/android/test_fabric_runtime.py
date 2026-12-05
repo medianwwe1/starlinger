@@ -53,7 +53,11 @@ import net.fabricmc.fabric.api.event.EventFactory;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import io.github.medianwwe1.mediansedge.fabric.FabricApiTestTarget;
 import io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider;
+import net.minecraft.resources.Identifier;
 public final class LoaderSmokeMod implements ModInitializer {
+    public interface PhaseListener { void call(); }
+    public interface DecisionListener { boolean allow(); }
+    public interface UntilListener { String call(); }
     public void onInitialize() {
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
         try {
@@ -75,6 +79,34 @@ public final class LoaderSmokeMod implements ModInitializer {
         MedianFabricGameProvider.fireClientTickStart();
         MedianFabricGameProvider.fireClientTickEnd();
         if (ticks.get() != 2) throw new AssertionError("Fabric client tick event bridge failed");
+
+        java.util.List<String> order = new java.util.ArrayList<>();
+        Event<PhaseListener> phased = EventFactory.createWithPhases(PhaseListener.class,
+            listeners -> () -> { for (PhaseListener listener : listeners) listener.call(); },
+            Identifier.fromNamespaceAndPath("median", "early"), Event.DEFAULT_PHASE);
+        phased.register(Event.DEFAULT_PHASE, () -> order.add("default"));
+        phased.register(Identifier.fromNamespaceAndPath("median", "early"), () -> order.add("early"));
+        phased.invoker().call();
+        if (!order.equals(java.util.Arrays.asList("early", "default")))
+            throw new AssertionError("Fabric event phase ordering failed: " + order);
+
+        Event<DecisionListener> decisions = EventFactory.create(DecisionListener.class,
+            EventFactory.Behavior.STOP_ON_FALSE);
+        AtomicInteger decisionCalls = new AtomicInteger();
+        decisions.register(() -> { decisionCalls.incrementAndGet(); return true; });
+        decisions.register(() -> { decisionCalls.incrementAndGet(); return false; });
+        decisions.register(() -> { decisionCalls.incrementAndGet(); return true; });
+        if (decisions.invoker().allow() || decisionCalls.get() != 2)
+            throw new AssertionError("Fabric STOP_ON_FALSE behavior failed");
+
+        Event<UntilListener> until = EventFactory.createArrayBacked(UntilListener.class,
+            EventFactory.invokerUntil(UntilListener.class, "PASS", EventFactory.ExceptionHandling.PROPAGATE));
+        until.register(() -> "PASS");
+        until.register(() -> "STOP");
+        until.register(() -> "LATE");
+        if (!"STOP".equals(until.invoker().call()))
+            throw new AssertionError("Fabric invokerUntil behavior failed");
+
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }
 }

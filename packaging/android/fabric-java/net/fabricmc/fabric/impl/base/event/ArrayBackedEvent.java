@@ -49,8 +49,14 @@ public final class ArrayBackedEvent<T> extends Event<T> {
         phases.computeIfAbsent(second, key -> new ArrayList<T>());
         edges.computeIfAbsent(first, key -> new LinkedHashSet<Identifier>());
         edges.computeIfAbsent(second, key -> new LinkedHashSet<Identifier>());
-        edges.get(first).add(second);
-        update();
+        boolean added = edges.get(first).add(second);
+        try {
+            update();
+        } catch (IllegalArgumentException cycle) {
+            if (added) edges.get(first).remove(second);
+            update();
+            throw cycle;
+        }
     }
 
     @SuppressWarnings("unchecked")

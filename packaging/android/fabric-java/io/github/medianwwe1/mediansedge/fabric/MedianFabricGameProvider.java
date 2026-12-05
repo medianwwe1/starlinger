@@ -154,7 +154,18 @@ public final class MedianFabricGameProvider implements GameProvider {
 
     @Override
     public GameTransformer getEntrypointTransformer() {
-        return new GameTransformer();
+        // Median's Edge is not a Java Minecraft jar. Fabric still needs a transformer instance,
+        // but there are no vanilla game patches to locate. The default transformer leaves its
+        // patchedClasses map uninitialized until locateEntrypoints() runs, so Knot later crashes
+        // when it asks the transformer about a class. Returning null here is the documented
+        // GameProvider contract for non-Minecraft host applications; Mixin and class tweakers
+        // remain installed by Knot's normal transformation pipeline.
+        return new GameTransformer() {
+            @Override
+            public byte[] transform(String className) {
+                return null;
+            }
+        };
     }
 
     @Override
