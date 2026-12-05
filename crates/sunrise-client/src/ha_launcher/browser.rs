@@ -24,6 +24,7 @@ pub mod modrinth;
 pub mod sunrise;
 
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 
 /// The Minecraft version Sunrise plays. A version port updates it with the other `"26.3"` sites
 /// (docs/version-ports.md).
@@ -445,7 +446,7 @@ pub fn safe_name(name: &str) -> Option<&str> {
 
 /// Starling: whether the file at `path` is the catalog's file `file`, by its checksum.
 pub(crate) fn file_matches(path: &std::path::Path, file: &FileRef) -> bool {
-    use sha2::{Digest, Sha256, Sha512};
+    use sha2::{Sha256, Sha512};
     let Some((algo, hash)) = file.checksum() else {
         return false;
     };
