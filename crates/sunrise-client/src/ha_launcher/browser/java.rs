@@ -66,7 +66,9 @@ pub fn check_file(
     progress: &dyn Fn(f32),
 ) -> Result<Check, String> {
     let dir = checked_dir(home, file).ok_or("Its source gives no checksum.")?;
-    if let Some(c) = read_check(&dir) {
+    if let Some(c) = read_check(&dir)
+        && dir.join("original.jar").is_file()
+    {
         return Ok(c);
     }
     let jar = source.fetch(file, &checks(home).join(".downloads"), progress)?;
@@ -162,7 +164,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
  * Sunrise content port. The source JAR is copied into java-mods with a validated metadata
  * sidecar and extracted nested libraries, so the runtime can discover it deterministically.
  */
-fn install_runtime_artifact_from_jar(jar: &Path, home: &Path) -> Result<Option<String>, String> {
+pub(crate) fn install_runtime_artifact_from_jar(jar: &Path, home: &Path) -> Result<Option<String>, String> {
     use sunrise_mod_package::fabric::Metadata;
 
     let metadata = match Metadata::from_jar(jar) {
