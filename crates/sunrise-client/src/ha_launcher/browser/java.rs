@@ -336,20 +336,6 @@ impl Job<'_> {
             }
         }
         let file = version.file().expect("pick keeps versions with a file");
-        let checked_source_jar = checked_dir(home, file)
-            .expect("checked above")
-            .join("original.jar");
-        let runtime_id = if project.loaders.iter().any(|loader| loader == "fabric") {
-            match install_runtime_artifact_from_jar(&checked_source_jar, home) {
-                Ok(id) => id,
-                Err(error) => {
-                    skipped.push(format!("Fabric runtime install: {error}"));
-                    None
-                }
-            }
-        } else {
-            None
-        };
         let carry = checked_dir(home, file)
             .expect("checked above")
             .join("carry");
@@ -373,6 +359,20 @@ impl Job<'_> {
                 "{relative} is already there and wasn't installed by the browser: move it away first."
             ));
         }
+        let checked_source_jar = checked_dir(home, file)
+            .expect("checked above")
+            .join("original.jar");
+        let runtime_id = if project.loaders.iter().any(|loader| loader == "fabric") {
+            match install_runtime_artifact_from_jar(&checked_source_jar, home) {
+                Ok(id) => id,
+                Err(error) => {
+                    skipped.push(format!("Fabric runtime install: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         progress(&format!("Installing {}", project.title), 1.);
         let part = home.join(MODS_DIR).join(format!(".{}.part", check.mod_id));
         let _ = fs::remove_dir_all(&part);
