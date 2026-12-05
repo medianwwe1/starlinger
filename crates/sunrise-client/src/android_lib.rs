@@ -107,6 +107,18 @@ fn start_java_mod_runtime() {
     if artifacts.is_empty() {
         return;
     }
+    match sunrise_mod_package::fabric_preflight::validate_transform_resources(&profile, &artifacts) {
+        Ok(report) => log::info!(
+            "Fabric preflight: validated {} Mixin config(s), {} Mixin class(es), and {} access-widener rule(s). Class transformation is not active yet.",
+            report.mixin_configs,
+            report.mixin_classes,
+            report.access_widener_rules,
+        ),
+        Err(error) => {
+            log::warn!("Fabric preflight: Java mods are not ready to launch: {error}");
+            return;
+        }
+    }
     let Some(private) = std::env::var_os("SUNRISE_PRIVATE").map(PathBuf::from) else {
         log::warn!("Java runtime: app-private storage is unavailable");
         return;
