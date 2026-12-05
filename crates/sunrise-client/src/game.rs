@@ -7896,6 +7896,25 @@ impl Game<'_> {
         self.tick_body()
     }
     fn tick_body(&mut self) -> Result<()> {
+        #[cfg(target_os = "android")]
+        let client_tick = !self.is_logical_server();
+        #[cfg(target_os = "android")]
+        if client_tick {
+            if let Err(error) = sunrise_mod_runtime::java_runtime::fire_client_tick(true) {
+                log::warn!("Fabric client tick start event failed: {error}");
+            }
+        }
+        let result = self.tick_body_inner();
+        #[cfg(target_os = "android")]
+        if client_tick {
+            if let Err(error) = sunrise_mod_runtime::java_runtime::fire_client_tick(false) {
+                log::warn!("Fabric client tick end event failed: {error}");
+            }
+        }
+        result
+    }
+
+    fn tick_body_inner(&mut self) -> Result<()> {
         self.expire_client_cracks();
         if self.agent.hold_server {
             return Ok(());

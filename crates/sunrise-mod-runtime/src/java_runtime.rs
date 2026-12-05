@@ -39,6 +39,7 @@ struct EmbeddedJvm {
     _libraries: Vec<Library>,
     probe_value: i32,
     fabric_started: bool,
+    fabric_tick_failed: bool,
 }
 
 impl EmbeddedJvm {
@@ -148,6 +149,7 @@ impl EmbeddedJvm {
             _libraries: libraries,
             probe_value,
             fabric_started: false,
+            fabric_tick_failed: false,
         })
     }
 }
@@ -264,6 +266,43 @@ pub fn start_and_launch_fabric(
     }
     embedded.fabric_started = true;
     Ok(embedded.probe_value)
+}
+
+
+/// Dispatch Fabric API client tick events into the class loader initialized by Knot.
+pub fn fire_client_tick(start: bool) -> Result<(), String> {
+    let Some(state) = JVM.get() else {
+        return Ok(());
+    };
+    let mut state = state
+        .lock()
+        .map_err(|_| "Embedded Java VM state is unavailable".to_owned())?;
+    let Some(embedded) = state.as_mut() else {
+        return Ok(());
+    };
+    if !embedded.fabric_started || embedded.fabric_tick_failed {
+        return Ok(());
+    }
+
+    let mut env = embedded
+        .vm
+        .attach_current_thread()
+        .map_err(|error| format!("Cannot attach game tick thread to Fabric: {error}"))?;
+    let method = if start { "fireClientTickStart" } else { "fireClientTickEnd" };
+    if let Err(error) = env.call_static_method(
+        "io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider",
+        method,
+        "()V",
+        &[],
+    ) {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        embedded.fabric_tick_failed = true;
+        return Err(format!("Fabric API client tick callback failed: {error}; further callbacks disabled"));
+    }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]

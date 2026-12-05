@@ -224,7 +224,7 @@ fn start_java_mod_runtime() {
     ];
     if !loader_jar.is_file() || !provider_jar.is_file()
         || std::fs::read_to_string(fabric_runtime.join("fabric-runtime.version"))
-            .map(|version| version.trim() != "0.20.1-median-edge-3")
+            .map(|version| version.trim() != "0.20.1-median-edge-4")
             .unwrap_or(true)
         || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
     {
@@ -285,7 +285,7 @@ fn start_java_mod_runtime() {
         "fabric_api": {
             "version": "0.169.0+26.3",
             "base_version": "2.1.1",
-            "support": "base_event_api_only"
+            "support": "base_events_and_client_tick"
         },
         "loader_state": "fabric_loader_0.20.1_initializing",
         "mod_order": resolution.order,

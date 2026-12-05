@@ -28,6 +28,7 @@ import net.fabricmc.loader.impl.util.SystemProperties;
 
 public final class MedianFabricGameProvider implements GameProvider {
     private static final String GAME_VERSION = "26.3";
+    private static volatile ClassLoader fabricClassLoader;
     private Path gameDirectory;
     private Path providerJar;
     private Arguments arguments = new Arguments();
@@ -158,8 +159,30 @@ public final class MedianFabricGameProvider implements GameProvider {
     public void unlockClassPath(FabricLauncher launcher) {
     }
 
+    public static void fireClientTickStart() {
+        invokeClientTick("fireStart");
+    }
+
+    public static void fireClientTickEnd() {
+        invokeClientTick("fireEnd");
+    }
+
+    private static void invokeClientTick(String method) {
+        ClassLoader loader = fabricClassLoader;
+        if (loader == null) return;
+        try {
+            Class<?> events = Class.forName(
+                    "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents", true, loader);
+            events.getMethod(method).invoke(null);
+        } catch (ClassNotFoundException ignored) {
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Fabric client tick event dispatch failed", error);
+        }
+    }
+
     @Override
     public void launch(ClassLoader loader) {
+        fabricClassLoader = loader;
         Thread.currentThread().setContextClassLoader(loader);
         FabricLoaderImpl fabric = FabricLoaderImpl.INSTANCE;
         fabric.prepareModInit(gameDirectory, null);

@@ -50,7 +50,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.EventFactory;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import io.github.medianwwe1.mediansedge.fabric.FabricApiTestTarget;
+import io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider;
 public final class LoaderSmokeMod implements ModInitializer {
     public void onInitialize() {
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
@@ -67,6 +69,12 @@ public final class LoaderSmokeMod implements ModInitializer {
         event.register(calls::incrementAndGet);
         event.invoker().run();
         if (calls.get() != 2) throw new AssertionError("Fabric API event dispatch failed");
+        AtomicInteger ticks = new AtomicInteger();
+        ClientTickEvents.START_CLIENT_TICK.register(client -> ticks.incrementAndGet());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> ticks.incrementAndGet());
+        MedianFabricGameProvider.fireClientTickStart();
+        MedianFabricGameProvider.fireClientTickEnd();
+        if (ticks.get() != 2) throw new AssertionError("Fabric client tick event bridge failed");
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }
 }
