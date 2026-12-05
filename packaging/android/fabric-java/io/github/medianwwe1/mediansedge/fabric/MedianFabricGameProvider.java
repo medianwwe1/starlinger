@@ -59,7 +59,8 @@ public final class MedianFabricGameProvider implements GameProvider {
         }
         List<BuiltinMod> mods = new ArrayList<>();
         mods.add(builtin("minecraft", GAME_VERSION, null));
-        mods.add(builtin("fabric-api-base", "0.1.0+median-edge", "fabric-api"));
+        mods.add(builtin("fabric-api-base", "2.1.1", null));
+        mods.add(builtin("fabric-api", "0.169.0+26.3", null));
         return Collections.unmodifiableList(mods);
     }
 
@@ -67,7 +68,8 @@ public final class MedianFabricGameProvider implements GameProvider {
         String json = "{\"schemaVersion\":1,\"id\":\"" + id + "\",\"version\":\"" + version
                 + "\",\"environment\":\"*\""
                 + (provides == null ? "" : ",\"provides\":[\"" + provides + "\"]")
-                + (id.equals("fabric-api-base") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\"}" : "")
+                + (id.equals("fabric-api-base") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\"}"
+                    : id.equals("fabric-api") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\",\"fabric-api-base\":\">=2.1.1\"}" : "")
                 + "}";
         try {
             LoaderModMetadata metadata = ModMetadataParser.parseMetadata(
@@ -157,6 +159,7 @@ public final class MedianFabricGameProvider implements GameProvider {
         }
         System.out.println("Median's Edge Fabric Loader initialized " + fabric.getAllMods().size()
                 + " mod(s): " + loaded);
+        System.out.println("Median's Edge Fabric API compatibility: base event API enabled; game-dependent modules remain unavailable until their Rust bridges exist.");
     }
 
     @Override

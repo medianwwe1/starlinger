@@ -146,7 +146,19 @@ public class StarlingActivity extends NativeActivity {
         File root = new File(getFilesDir(), "fabric-runtime");
         File loader = new File(root, "fabric-loader.jar");
         File provider = new File(root, "median-edge-fabric-provider.jar");
-        if (loader.isFile() && provider.isFile()) return;
+        String[] required = {
+                "fabric-loader.jar", "median-edge-fabric-provider.jar", "asm-9.10.1.jar",
+                "asm-analysis-9.10.1.jar", "asm-commons-9.10.1.jar", "asm-tree-9.10.1.jar",
+                "asm-util-9.10.1.jar", "sponge-mixin-0.17.5+mixin.0.8.7.jar"
+        };
+        boolean complete = true;
+        for (String name : required) {
+            if (!new File(root, name).isFile()) {
+                complete = false;
+                break;
+            }
+        }
+        if (complete) return;
 
         File staging = new File(getFilesDir(), "fabric-runtime-staging");
         deleteTree(staging);

@@ -77,13 +77,14 @@ public final class EventFactory {
             }
             Object[] callArgs = args == null ? new Object[0] : args.clone();
             Object result = behavior == Behavior.STOP_ON_FALSE || behavior == Behavior.ALL_TRUE ? Boolean.TRUE
-                    : behavior == Behavior.STOP_ON_TRUE || behavior == Behavior.ANY_TRUE ? Boolean.FALSE : passValue;
+                    : behavior == Behavior.STOP_ON_TRUE || behavior == Behavior.ANY_TRUE ? Boolean.FALSE
+                    : behavior == Behavior.CHAIN && callArgs.length > 0 ? callArgs[0] : passValue;
             Throwable firstFailure = null;
             for (T listener : snapshot) {
                 if (behavior == Behavior.CHAIN && callArgs.length > 0) callArgs[0] = result;
                 try {
                     Object value = method.invoke(listener, callArgs);
-                    if (behavior == Behavior.FIRST_NON_NULL && value != null) return value;
+                    if (!until && behavior == Behavior.FIRST_NON_NULL && value != null) return value;
                     if (until && value != passValue) return value;
                     if (behavior == Behavior.STOP_ON_FALSE && Boolean.FALSE.equals(value)) return false;
                     if (behavior == Behavior.STOP_ON_TRUE && Boolean.TRUE.equals(value)) return true;
