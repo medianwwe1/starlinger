@@ -148,13 +148,117 @@ fn start_java_mod_runtime() {
         return;
     }
 
-    let mut classpath = Vec::new();
-    for artifact in &artifacts {
-        classpath.push(profile.join(&artifact.jar));
-        classpath.extend(artifact.nested_jars.iter().map(|path| profile.join(path)));
+    let metadata: Vec<_> = artifacts.iter().map(|artifact| artifact.metadata.clone()).collect();
+    let resolution = sunrise_mod_package::fabric::resolve_required(&metadata);
+    if let Some(issue) = resolution.missing_required.first() {
+        log::warn!(
+            "Fabric dependencies: {} requires missing dependency {} ({})",
+            issue.owner,
+            issue.dependency,
+            issue.requirement
+        );
+        return;
     }
-    classpath.sort();
-    classpath.dedup();
+    if let Some(issue) = resolution.conflicts.first() {
+        log::warn!(
+            "Fabric dependencies: {} {} {}",
+            issue.owner,
+            issue.relation,
+            issue.dependency
+        );
+        return;
+    }
+    if let Some(cycle) = resolution.cycles.first() {
+        log::warn!("Fabric dependencies: dependency cycle {}", cycle.join(" -> "));
+        return;
+    }
+    if let Some(id) = resolution.duplicate_ids.first() {
+        log::warn!("Fabric dependencies: duplicate mod id {id}");
+        return;
+    }
+    for issue in &resolution.missing_optional {
+        log::info!(
+            "Fabric dependencies: optional dependency {} for {} is not installed",
+            issue.dependency,
+            issue.owner
+        );
+    }
+
+    let mut classpath = Vec::new();
+    let mut included = std::collections::BTreeSet::new();
+    let mut plan_mods = Vec::new();
+    for id in &resolution.order {
+        let Some(artifact) = artifacts.iter().find(|artifact| artifact.id == *id) else {
+            log::warn!("Fabric dependencies: resolved mod {id} has no installed JAR");
+            return;
+        };
+        let jar_path = profile.join(&artifact.jar);
+        if included.insert(jar_path.clone()) {
+            classpath.push(jar_path);
+        }
+        for nested in &artifact.nested_jars {
+            let nested_path = profile.join(nested);
+            if included.insert(nested_path.clone()) {
+                classpath.push(nested_path);
+            }
+        }
+        let entrypoints: serde_json::Map<String, serde_json::Value> = artifact
+            .metadata
+            .entrypoints
+            .iter()
+            .map(|(group, values)| {
+                let entries = values
+                    .iter()
+                    .map(|entry| match entry {
+                        sunrise_mod_package::fabric::EntryPoint::Class(class) => {
+                            serde_json::json!({"value": class})
+                        }
+                        sunrise_mod_package::fabric::EntryPoint::Adapter { value, adapter } => {
+                            serde_json::json!({"value": value, "adapter": adapter})
+                        }
+                    })
+                    .collect();
+                (group.clone(), serde_json::Value::Array(entries))
+            })
+            .collect();
+        plan_mods.push(serde_json::json!({
+            "id": artifact.id,
+            "version": artifact.version,
+            "jar": artifact.jar,
+            "nested_jars": artifact.nested_jars,
+            "depends": artifact.metadata.depends,
+            "recommends": artifact.metadata.recommends,
+            "conflicts": artifact.metadata.conflicts,
+            "breaks": artifact.metadata.breaks,
+            "entrypoints": entrypoints,
+            "mixins": artifact.metadata.mixins,
+            "access_widener": artifact.metadata.access_widener,
+        }));
+    }
+
+    let runtime_plan = serde_json::json!({
+        "schema_version": 1,
+        "runtime": "android-openjdk",
+        "loader_state": "fabric_loader_not_integrated",
+        "mod_order": resolution.order,
+        "mods": plan_mods,
+        "classpath_entries": classpath.len(),
+    });
+    let plan_path = private.join("fabric-runtime-plan.json");
+    if let Err(error) = std::fs::write(
+        &plan_path,
+        serde_json::to_vec_pretty(&runtime_plan).unwrap_or_default(),
+    ) {
+        log::warn!(
+            "Fabric runtime: could not save resolved runtime plan {}: {error}",
+            plan_path.display()
+        );
+    }
+    log::info!(
+        "Fabric dependencies: resolved {} mod(s) in dependency-first order with {} JAR classpath entries",
+        resolution.order.len(),
+        classpath.len()
+    );
     let native_library_dir = sunrise_client::android::library_dir();
     match sunrise_mod_runtime::java_runtime::start_and_probe(
         &runtime_home,
