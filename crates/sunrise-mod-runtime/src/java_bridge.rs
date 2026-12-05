@@ -407,7 +407,7 @@ mod tests {
         let mut host = BridgeHost::new("example").unwrap();
         assert!(host.process_json(br#"{"type":"ready"}"#).is_err());
         host.start().unwrap();
-        host.process_json(br#"{"type":"register","kind":"item","id":"example:wand","definition":{"max_stack":1}}"#).unwrap();
+        host.process_json(br#"{"type":"register","kind":"item","id":"example:wand","definition":{"id":"example:wand","max_stack":1,"attack_damage":0.0,"attack_speed":0.0,"use_behavior":{"kind":"none"}}}"#).unwrap();
         assert_eq!(host.registrations().count(), 1);
     }
 }
