@@ -53,14 +53,14 @@ impl EmbeddedJvm {
         if let Some(directory) = native_library_dir {
             let cxx = directory.join("libc++_shared.so");
             if cxx.is_file() {
-                libraries.push(open_global(&cxx)?);
+                libraries.push(unsafe { open_global(&cxx)? });
             } else if cfg!(target_os = "android") {
                 return Err(format!("Android C++ runtime is missing: {}", cxx.display()));
             }
         }
 
         let jli_path = runtime_home.join("lib/libjli.so");
-        libraries.push(open_global(&jli_path)?);
+        libraries.push(unsafe { open_global(&jli_path)? });
 
         let jvm_path = [
             runtime_home.join("lib/server/libjvm.so"),
@@ -69,7 +69,7 @@ impl EmbeddedJvm {
         .into_iter()
         .find(|path| path.is_file())
         .ok_or_else(|| format!("OpenJDK VM library is missing under {}", runtime_home.display()))?;
-        let jvm_library = open_global(&jvm_path)?;
+        let jvm_library = unsafe { open_global(&jvm_path)? };
         let create_vm = unsafe {
             *jvm_library
                 .get::<CreateJavaVm>(b"JNI_CreateJavaVM\0")
@@ -166,7 +166,7 @@ fn execute_probe(vm: &JavaVM) -> Result<i32, String> {
         .and_then(|value| value.l())
         .map_err(|error| format!("Cannot obtain the Java system class loader: {error}"))?;
     let class = env
-        .define_class("StarlingRuntimeProbe", loader, PROBE_CLASS)
+        .define_class("StarlingRuntimeProbe", &loader, PROBE_CLASS)
         .map_err(|error| format!("The embedded JVM rejected its bytecode probe: {error}"))?;
     env.call_static_method(class, "run", "()I", &[])
         .and_then(|value| value.i())
