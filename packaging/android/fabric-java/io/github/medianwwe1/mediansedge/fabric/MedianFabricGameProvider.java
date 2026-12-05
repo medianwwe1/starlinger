@@ -61,6 +61,7 @@ public final class MedianFabricGameProvider implements GameProvider {
         List<BuiltinMod> mods = new ArrayList<>();
         mods.add(builtin("minecraft", GAME_VERSION, null));
         mods.add(builtin("fabric-api-base", "2.1.1", null));
+        mods.add(builtin("fabric-lifecycle-events-v1", "0.169.0+26.3", null));
         mods.add(builtin("fabric-api", "0.169.0+26.3", null));
         return Collections.unmodifiableList(mods);
     }
@@ -70,7 +71,8 @@ public final class MedianFabricGameProvider implements GameProvider {
                 + "\",\"environment\":\"*\""
                 + (provides == null ? "" : ",\"provides\":[\"" + provides + "\"]")
                 + (id.equals("fabric-api-base") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\"}"
-                    : id.equals("fabric-api") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\",\"fabric-api-base\":\">=2.1.1\"}" : "")
+                    : id.equals("fabric-lifecycle-events-v1") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\",\"fabric-api-base\":\">=2.1.1\"}"
+                    : id.equals("fabric-api") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\",\"fabric-api-base\":\">=2.1.1\",\"fabric-lifecycle-events-v1\":\"*\"}" : "")
                 + "}";
         try {
             LoaderModMetadata metadata = ModMetadataParser.parseMetadata(

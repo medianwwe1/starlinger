@@ -120,6 +120,7 @@ public abstract class TargetMixin {
                 "minecraft": "26.3",
                 "fabricloader": ">=0.20.1",
                 "fabric-api-base": ">=2.1.1",
+                "fabric-lifecycle-events-v1": ">=0.169.0",
                 "fabric-api": ">=0.169.0",
             },
         }

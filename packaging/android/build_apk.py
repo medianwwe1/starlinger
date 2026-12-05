@@ -398,7 +398,7 @@ def fabric_runtime(out, assets_folder):
         )
 
     marker = runtime / "fabric-runtime.version"
-    marker.write_text("0.20.1-median-edge-4\n", encoding="ascii")
+    marker.write_text("0.20.1-median-edge-5\n", encoding="ascii")
     bundle = assets_folder / "fabric-runtime.zip"
     with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
         for file in [loader_path, provider_jar, *libraries, marker]:

@@ -154,6 +154,7 @@ fn start_java_mod_runtime() {
         ("fabricloader", "0.20.1"),
         ("fabric-api", "0.169.0+26.3"),
         ("fabric-api-base", "2.1.1"),
+        ("fabric-lifecycle-events-v1", "0.169.0+26.3"),
     ]
     .into_iter()
     .map(|(id, version)| (id.to_owned(), version.to_owned()))
@@ -224,7 +225,7 @@ fn start_java_mod_runtime() {
     ];
     if !loader_jar.is_file() || !provider_jar.is_file()
         || std::fs::read_to_string(fabric_runtime.join("fabric-runtime.version"))
-            .map(|version| version.trim() != "0.20.1-median-edge-4")
+            .map(|version| version.trim() != "0.20.1-median-edge-5")
             .unwrap_or(true)
         || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
     {
@@ -285,6 +286,7 @@ fn start_java_mod_runtime() {
         "fabric_api": {
             "version": "0.169.0+26.3",
             "base_version": "2.1.1",
+            "modules": ["fabric-api-base", "fabric-lifecycle-events-v1"],
             "support": "base_events_and_client_tick"
         },
         "loader_state": "fabric_loader_0.20.1_initializing",
