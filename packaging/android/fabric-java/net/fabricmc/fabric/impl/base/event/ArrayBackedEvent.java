@@ -2,6 +2,7 @@ package net.fabricmc.fabric.impl.base.event;
 
 import java.lang.reflect.Array;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,20 +68,27 @@ public final class ArrayBackedEvent<T> extends Event<T> {
         for (Set<Identifier> next : edges.values()) {
             for (Identifier phase : next) indegree.put(phase, indegree.get(phase) + 1);
         }
-        List<Identifier> ready = new ArrayList<>();
-        for (Map.Entry<Identifier, Integer> entry : indegree.entrySet()) {
-            if (entry.getValue() == 0) ready.add(entry.getKey());
-        }
-        while (!ready.isEmpty()) {
-            Identifier phase = ready.remove(0);
+        Set<Identifier> emitted = new LinkedHashSet<>();
+        while (ordered.size() < phases.size()) {
+            List<Identifier> ready = new ArrayList<>();
+            for (Map.Entry<Identifier, Integer> entry : indegree.entrySet()) {
+                if (!emitted.contains(entry.getKey()) && entry.getValue() == 0) ready.add(entry.getKey());
+            }
+            if (ready.isEmpty()) {
+                // Fabric tolerates incompatible phase constraints instead of making event dispatch unusable.
+                // Break a cycle deterministically; all acyclic constraints that remain are still respected.
+                for (Identifier phase : phases.keySet()) {
+                    if (!emitted.contains(phase)) ready.add(phase);
+                }
+            }
+            Collections.sort(ready);
+            Identifier phase = ready.get(0);
+            emitted.add(phase);
             ordered.add(phase);
             for (Identifier next : edges.get(phase)) {
-                int remaining = indegree.get(next) - 1;
-                indegree.put(next, remaining);
-                if (remaining == 0) ready.add(next);
+                if (!emitted.contains(next)) indegree.put(next, indegree.get(next) - 1);
             }
         }
-        if (ordered.size() != phases.size()) throw new IllegalArgumentException("Fabric event phase ordering contains a cycle");
         List<T> merged = new ArrayList<>();
         for (Identifier phase : ordered) merged.addAll(phases.get(phase));
         handlers = (T[]) Array.newInstance(componentType, merged.size());

@@ -123,15 +123,11 @@ public final class LoaderSmokeMod implements ModInitializer {
         if (afterFailure.get() != 1)
             throw new AssertionError("Fabric exception suppression did not continue dispatch");
 
-        try {
-            phased.addPhaseOrdering(Event.DEFAULT_PHASE, Identifier.fromNamespaceAndPath("median", "early"));
-            throw new AssertionError("Cyclic event phase ordering was accepted");
-        } catch (IllegalArgumentException expected) {
-        }
+        phased.addPhaseOrdering(Event.DEFAULT_PHASE, Identifier.fromNamespaceAndPath("median", "early"));
         order.clear();
         phased.invoker().call();
-        if (!order.equals(java.util.Arrays.asList("early", "default")))
-            throw new AssertionError("Rejected phase cycle corrupted the event order");
+        if (order.size() != 2 || !order.contains("early") || !order.contains("default"))
+            throw new AssertionError("Fabric event phase cycle handling broke dispatch");
 
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }
