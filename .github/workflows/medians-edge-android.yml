@@ -35,6 +35,11 @@ jobs:
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
           cargo install cargo-ndk --version 3.5.4 --locked
 
+      - name: Install Linux libraries required by host-side Rust tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libasound2-dev
+
       - name: Test Fabric metadata and Modrinth pack handling
         run: |
           cargo test -p sunrise-mod-package --lib fabric
