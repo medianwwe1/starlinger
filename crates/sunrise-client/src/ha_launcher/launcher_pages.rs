@@ -1537,8 +1537,9 @@ impl Launcher {
                     "Resource Packs"
                 },
             );
-            // Starling: only shader packs have two sources; the Mods page lists the registry alone.
-            if page == Page::Shaders {
+            // Mods and shaders each have a source selector. Modrinth's Java mod catalogue
+            // is available before launch alongside the reviewed Sunrise catalogue.
+            if page == Page::Shaders || page == Page::Mods {
                 use crate::ha_launcher::shader_catalog::Origin;
                 let seg_w = 100.0;
                 for (i, origin) in [Origin::Sunrise, Origin::Modrinth].into_iter().enumerate() {
