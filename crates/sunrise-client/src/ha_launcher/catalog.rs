@@ -2324,7 +2324,9 @@ fn install_modrinth_jar_fallback(
         page: project.page.clone(),
         dependency: false,
         verdict: Some("Downloaded".into()),
-        skipped: Vec::new(),
+        skipped: runtime_id
+            .map(|id| vec![format!("Fabric bytecode saved for runtime as java-mods/{id}.jar; Loader execution is still experimental.")])
+            .unwrap_or_default(),
         namespaces: vec![slug],
     });
     installed.save(home)?;
