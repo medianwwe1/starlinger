@@ -74,12 +74,87 @@ const NATIVE_LIBRARIES: &str = "native-libs";
 /// `load_code`). A build of this library with native mods compiled in
 /// (packaging/android/native_build.sh) has none in that folder.
 fn start(startup: sunrise_client::entry::Startup) {
+    start_java_mod_runtime();
     let (entries, native) = native_libraries();
     sunrise_client::entry::start(
         native,
         move |native, launch| sunrise_mod_host::load_code(entries, native, launch),
         startup,
     );
+}
+
+
+/// Starts the embedded OpenJDK runtime when this profile has imported Fabric JARs.
+/// This executes a real bytecode probe and prepares the mod JARs as the VM classpath;
+/// Fabric Loader and Minecraft API integration are separate implementation steps.
+fn start_java_mod_runtime() {
+    use std::path::PathBuf;
+
+    let profile = match std::env::current_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            log::warn!("Java runtime: cannot resolve the active profile: {error}");
+            return;
+        }
+    };
+    let artifacts = match sunrise_mod_package::java_classpath::discover_mod_artifacts(&profile) {
+        Ok(artifacts) => artifacts,
+        Err(error) => {
+            log::warn!("Java runtime: installed JAR validation failed: {error}");
+            return;
+        }
+    };
+    if artifacts.is_empty() {
+        return;
+    }
+    let Some(private) = std::env::var_os("SUNRISE_PRIVATE").map(PathBuf::from) else {
+        log::warn!("Java runtime: app-private storage is unavailable");
+        return;
+    };
+    let Some(runtime) = starling_account::java::android_runtime(std::env::consts::ARCH) else {
+        log::warn!("Java runtime: no OpenJDK build for {}", std::env::consts::ARCH);
+        return;
+    };
+    let runtime_home = private.join("java-runtime");
+    log::info!(
+        "Java runtime: preparing embedded OpenJDK 25 for {} imported mod JAR(s)",
+        artifacts.len()
+    );
+    let progress = |done: u64, total: u64| {
+        const STEP: u64 = 5 * 1024 * 1024;
+        if done == total || done % STEP < 64 * 1024 {
+            log::info!("Java runtime: OpenJDK download {done}/{total} bytes");
+        }
+    };
+    if let Err(error) = starling_account::java::install(
+        runtime,
+        &runtime_home,
+        &progress,
+        &|| false,
+    ) {
+        log::warn!("Java runtime: OpenJDK could not be installed: {error}");
+        return;
+    }
+
+    let mut classpath = Vec::new();
+    for artifact in &artifacts {
+        classpath.push(profile.join(&artifact.jar));
+        classpath.extend(artifact.nested_jars.iter().map(|path| profile.join(path)));
+    }
+    classpath.sort();
+    classpath.dedup();
+    let native_library_dir = sunrise_client::android::library_dir();
+    match sunrise_mod_runtime::java_runtime::start_and_probe(
+        &runtime_home,
+        native_library_dir.as_deref(),
+        &classpath,
+    ) {
+        Ok(value) => log::info!(
+            "Java runtime: embedded OpenJDK executed its bytecode probe ({value}); {} mod classpath JAR(s) ready. Fabric Loader is not active yet.",
+            classpath.len()
+        ),
+        Err(error) => log::error!("Java runtime: embedded OpenJDK startup failed: {error}"),
+    }
 }
 
 /// The native mod libraries of [`NATIVE_LIBRARIES`], checked and opened, with their packages. Each

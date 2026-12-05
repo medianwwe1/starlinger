@@ -53,6 +53,9 @@ jobs:
           cargo test -p sunrise-port-pack --lib inspect_code_tests
           cargo test -p sunrise-client --lib lists_and_removes_only_valid_modrinth_profiles
 
+      - name: Test embedded Java bytecode runtime in-process
+        run: cargo test -p sunrise-mod-runtime --lib java_runtime
+
       - name: Build Median's Edge for Android ARM64
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
 

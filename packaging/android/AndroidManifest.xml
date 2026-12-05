@@ -43,7 +43,8 @@
         android:isGame="true"
         android:appCategory="game"
         android:requestLegacyExternalStorage="true"
-        android:extractNativeLibs="true">
+        android:extractNativeLibs="true"
+        android:allowNativeHeapPointerTagging="false">
         <!-- A task of its own, out of the recents: the game's task stays the game's. -->
         <activity
             android:name="io.github.juanluci.starling.LauncherActivity"
