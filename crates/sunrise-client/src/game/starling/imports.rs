@@ -456,6 +456,7 @@ fn done_title(kind: Kind) -> &'static str {
         Kind::GpuDriver => "GPU driver imported",
         Kind::Skin => "Skin imported",
         Kind::Resources => "Minecraft resources imported",
+        Kind::Modpack => "Modpack imported",
         Kind::Bedrock | Kind::Unknown => "Imported",
     }
 }
@@ -597,7 +598,7 @@ const BANG: &[&str] = &[
 fn icon(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::World => WORLD,
-        Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => PACK,
+        Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack | Kind::Modpack => PACK,
         Kind::Mod | Kind::NativeMod | Kind::GpuDriver => GEAR,
         Kind::Skin => FACE,
         Kind::Resources | Kind::Bedrock | Kind::Unknown => BOX,
