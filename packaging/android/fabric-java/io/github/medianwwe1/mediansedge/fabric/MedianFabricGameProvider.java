@@ -112,6 +112,16 @@ public final class MedianFabricGameProvider implements GameProvider {
     }
 
     @Override
+    public boolean hasAwtSupport() {
+        return false;
+    }
+
+    @Override
+    public boolean canOpenErrorGui() {
+        return false;
+    }
+
+    @Override
     public boolean locateGame(FabricLauncher launcher, String[] args) {
         arguments = new Arguments();
         arguments.parse(args);
@@ -120,6 +130,9 @@ public final class MedianFabricGameProvider implements GameProvider {
         if (gamePath == null || bridgePath == null) return false;
         gameDirectory = Paths.get(gamePath).toAbsolutePath().normalize();
         providerJar = Paths.get(bridgePath).toAbsolutePath().normalize();
+        System.setProperty(SystemProperties.GAME_MAPPING_NAMESPACE, "named");
+        System.setProperty(SystemProperties.RUNTIME_MAPPING_NAMESPACE, "named");
+        System.setProperty(SystemProperties.DEFAULT_MOD_DISTRIBUTION_NAMESPACE, "named");
         return Files.isDirectory(gameDirectory) && Files.isRegularFile(providerJar);
     }
 

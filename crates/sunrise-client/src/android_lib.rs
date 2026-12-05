@@ -159,14 +159,13 @@ fn start_java_mod_runtime() {
     .map(|(id, version)| (id.to_owned(), version.to_owned()))
     .collect();
     let resolution = sunrise_mod_package::fabric::resolve_with_platform(&metadata, &platform_versions);
-    if let Some(issue) = resolution.missing_required.first() {
+    for issue in &resolution.missing_required {
         log::warn!(
-            "Fabric dependencies: {} requires missing dependency {} ({})",
+            "Fabric dependency preflight: {} requires {} ({}); nested JAR dependencies will be checked by Fabric Loader",
             issue.owner,
             issue.dependency,
             issue.requirement
         );
-        return;
     }
     if let Some(issue) = resolution.incompatible_required.first() {
         log::warn!(
@@ -225,7 +224,7 @@ fn start_java_mod_runtime() {
     ];
     if !loader_jar.is_file() || !provider_jar.is_file()
         || std::fs::read_to_string(fabric_runtime.join("fabric-runtime.version"))
-            .map(|version| version.trim() != "0.20.1-median-edge-2")
+            .map(|version| version.trim() != "0.20.1-median-edge-3")
             .unwrap_or(true)
         || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
     {
@@ -277,6 +276,17 @@ fn start_java_mod_runtime() {
     let runtime_plan = serde_json::json!({
         "schema_version": 1,
         "runtime": "android-openjdk",
+        "java_version": "25",
+        "game_version": "26.3",
+        "fabric_loader_version": "0.20.1",
+        "game_provider": "io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider",
+        "mapping_namespace": "named",
+        "transformers": ["mixin", "class_tweaker_access_widener"],
+        "fabric_api": {
+            "version": "0.169.0+26.3",
+            "base_version": "2.1.1",
+            "support": "base_event_api_only"
+        },
         "loader_state": "fabric_loader_0.20.1_initializing",
         "mod_order": resolution.order,
         "mods": plan_mods,
@@ -293,7 +303,7 @@ fn start_java_mod_runtime() {
         );
     }
     log::info!(
-        "Fabric dependencies: resolved {} mod(s) in dependency-first order with {} JAR classpath entries",
+        "Fabric dependency preflight: inspected {} installed mod(s); Fabric Loader resolves final and nested-JAR order with {} runtime libraries",
         resolution.order.len(),
         classpath.len()
     );
