@@ -14,8 +14,13 @@ const MAX_QUEUED_EVENTS: usize = 256;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum RegistryKind {
-    Block, Item, Fluid, EntityType, BlockEntityType, StatusEffect, Particle,
-    Sound, Biome, Dimension, Structure, WorldgenFeature, Recipe, Enchantment,
+    Block, BlockState, Item, ItemGroup, Fluid, EntityType, EntityAttribute,
+    BlockEntityType, StatusEffect, Particle, Sound, SoundEvent, Biome,
+    Dimension, DimensionType, ChunkGenerator, Carver, Structure, StructurePiece,
+    StructureSet, WorldgenFeature, PlacementModifier, WorldPreset, Recipe,
+    RecipeSerializer, Enchantment, LootTable, LootCondition, LootFunction,
+    Tag, DataComponent, KeyBinding, Screen, ConfigScreen, HudElement,
+    RenderLayer, Model, Animation, Camera, NetworkChannel,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
