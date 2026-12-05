@@ -1707,9 +1707,9 @@ impl Catalog {
         let source = match self.page {
             Page::Packs => browser::SourceId::Modrinth,
             Page::Shaders => self.config.shader_source.source(),
-            // Starling: the Mods page lists the registry alone. Modrinth's are Java mods, which
-            // this game cannot run.
-            Page::Mods => browser::SourceId::Sunrise,
+            // The Mods page switches between Sunrise's reviewed packages and Modrinth's
+            // Java/Fabric catalogue using the visible source selector.
+            Page::Mods => self.config.mod_source.source(),
             _ => browser::SourceId::Sunrise,
         };
         let key = (self.page, source, self.query.trim().to_owned(), self.offset);
