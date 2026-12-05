@@ -17,6 +17,8 @@ pub mod java_runtime;
 pub mod registry_keys;
 
 pub mod block_definitions;
+/// Validated Java blocks, items, behaviors, recipes and deterministic loot evaluation.
+pub mod content_runtime;
 pub mod block_entities;
 /// Immutable hook subscription bitsets, resolved once at installation.
 pub mod subscribers;

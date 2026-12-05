@@ -131,6 +131,10 @@ impl BridgeHost {
         self.subscriptions.iter().map(String::as_str)
     }
 
+    pub fn definition(&self, kind: RegistryKind, id: &str) -> Option<&Value> {
+        self.registrations.get(&(kind, id.to_owned()))
+    }
+
     pub fn start(&mut self) -> Result<(), BridgeError> {
         if self.state != Lifecycle::Prepared {
             return Err(BridgeError::InvalidState { state: self.state, operation: "start" });
@@ -157,17 +161,43 @@ impl BridgeHost {
                 if namespace != self.mod_id {
                     return Err(BridgeError::ForeignNamespace { expected: self.mod_id.clone(), found: namespace });
                 }
-                if kind == RegistryKind::EntityType {
-                    let entity: crate::entity_ai::CustomEntityDefinition =
-                        serde_json::from_value(definition.clone())
+                let definition_id = match kind {
+                    RegistryKind::EntityType => {
+                        let value: crate::entity_ai::CustomEntityDefinition = serde_json::from_value(definition.clone())
                             .map_err(|error| BridgeError::InvalidCommand(format!("invalid custom entity definition: {error}")))?;
-                    entity.validate(&self.mod_id)
-                        .map_err(BridgeError::InvalidCommand)?;
-                    if entity.id != id {
-                        return Err(BridgeError::InvalidCommand(
-                            "custom entity definition id does not match its registry id".to_owned(),
-                        ));
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
                     }
+                    RegistryKind::Block => {
+                        let value: crate::content_runtime::JavaBlockDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java block definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Item => {
+                        let value: crate::content_runtime::JavaItemDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java item definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Recipe => {
+                        let value: crate::content_runtime::JavaRecipeDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java recipe definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::LootTable => {
+                        let value: crate::content_runtime::JavaLootTableDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java loot table definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    _ => id.clone(),
+                };
+                if definition_id != id {
+                    return Err(BridgeError::InvalidCommand(
+                        "content definition id does not match its registry id".to_owned(),
+                    ));
                 }
                 let key = (kind, id.clone());
                 if self.registrations.contains_key(&key) {
@@ -271,7 +301,7 @@ mod tests {
         host.start().unwrap();
         host.process(GuestCommand::Register {
             kind: RegistryKind::Block, id: "example:machine".into(),
-            definition: serde_json::json!({"hardness": 3.0}),
+            definition: serde_json::json!({"id":"example:machine","hardness":3.0,"blast_resistance":6.0,"luminance":0,"solid":true,"replaceable":false}),
         }).unwrap();
         assert_eq!(host.registrations().count(), 1);
         assert!(matches!(host.process(GuestCommand::Register {
@@ -311,6 +341,51 @@ mod tests {
             kind: RegistryKind::EntityType,
             id: "example:broken".into(),
             definition: invalid,
+        }), Err(BridgeError::InvalidCommand(_))));
+    }
+
+    #[test]
+    fn validates_blocks_items_recipes_and_loot_before_registration() {
+        let mut host = BridgeHost::new("example").unwrap();
+        host.start().unwrap();
+        let cases = [
+            (RegistryKind::Block, "example:lamp", serde_json::json!({
+                "id":"example:lamp","hardness":1.0,"blast_resistance":2.0,"luminance":10,
+                "solid":true,"replaceable":false,
+                "behaviors":[{"event":"use","actions":[{"action":"set_state","property":"lit","value":"true"}]}]
+            })),
+            (RegistryKind::Item, "example:blade", serde_json::json!({
+                "id":"example:blade","max_stack":1,"durability":500,
+                "attack_damage":8.0,"attack_speed":1.6,"use_behavior":{"kind":"none"}
+            })),
+            (RegistryKind::Recipe, "example:alloy", serde_json::json!({
+                "id":"example:alloy","shapeless":true,
+                "ingredients":[{"item":"example:ore","count":2}],
+                "output":{"item":"example:ingot","count":1}
+            })),
+            (RegistryKind::LootTable, "example:ore_drops", serde_json::json!({
+                "id":"example:ore_drops","pools":[{"rolls":1,"entries":[
+                    {"item":"example:nugget","weight":1,"min_count":1,"max_count":2}
+                ]}]
+            })),
+        ];
+        for (kind, id, definition) in cases {
+            host.process(GuestCommand::Register { kind, id: id.into(), definition }).unwrap();
+        }
+        assert_eq!(host.registrations().count(), 4);
+        let invalid_block = serde_json::json!({
+            "id":"example:bad_block","hardness":-1.0,"blast_resistance":1.0,
+            "luminance":0,"solid":true,"replaceable":false
+        });
+        assert!(matches!(host.process(GuestCommand::Register {
+            kind: RegistryKind::Block, id:"example:bad_block".into(), definition:invalid_block
+        }), Err(BridgeError::InvalidCommand(_))));
+        let invalid_item = serde_json::json!({
+            "id":"example:bad_item","max_stack":0,"attack_damage":1.0,
+            "attack_speed":1.0,"use_behavior":{"kind":"none"}
+        });
+        assert!(matches!(host.process(GuestCommand::Register {
+            kind: RegistryKind::Item, id:"example:bad_item".into(), definition:invalid_item
         }), Err(BridgeError::InvalidCommand(_))));
     }
 
@@ -372,6 +447,53 @@ pub fn poll_guest_event(mod_id: &str) -> Result<Option<EventMessage>, BridgeErro
 pub fn poll_engine_event(mod_id: &str) -> Result<Option<EventMessage>, BridgeError> {
     let mut hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
     Ok(hosts.get_mut(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?.poll_engine_event())
+}
+
+/// Evaluate a registered block's behavior list for a real engine block event.
+pub fn evaluate_block_event(
+    mod_id: &str, block_id: &str, event: crate::content_runtime::BlockEvent,
+) -> Result<Option<Vec<crate::content_runtime::BlockAction>>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    let Some(value) = host.definition(RegistryKind::Block, block_id) else { return Ok(None); };
+    let block: crate::content_runtime::JavaBlockDefinition = serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    Ok(Some(block.actions_for(crate::content_runtime::BlockActionContext { event })))
+}
+
+/// Match a registered shapeless recipe against the exact crafting inventory.
+pub fn match_shapeless_recipe(
+    mod_id: &str, recipe_id: &str, inventory: &BTreeMap<String, u16>,
+) -> Result<Option<crate::content_runtime::Ingredient>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    let Some(value) = host.definition(RegistryKind::Recipe, recipe_id) else { return Ok(None); };
+    let recipe: crate::content_runtime::JavaRecipeDefinition = serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    Ok(recipe.matches_shapeless(inventory).then_some(recipe.output))
+}
+
+/// Roll a registered loot table deterministically using the world's supplied seed.
+pub fn roll_loot_table(
+    mod_id: &str, loot_id: &str, seed: u64,
+) -> Result<Option<BTreeMap<String, u32>>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    let Some(value) = host.definition(RegistryKind::LootTable, loot_id) else { return Ok(None); };
+    let table: crate::content_runtime::JavaLootTableDefinition = serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    Ok(Some(table.roll(seed)))
+}
+
+/// Retrieve a validated Java item definition for inventory/combat adapters.
+pub fn item_definition(
+    mod_id: &str, item_id: &str,
+) -> Result<Option<crate::content_runtime::JavaItemDefinition>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::Item, item_id).map(|value| {
+        serde_json::from_value(value.clone()).map_err(|error| BridgeError::InvalidCommand(error.to_string()))
+    }).transpose()
 }
 
 /// End a Java mod's bridge session and discard its transient events.
