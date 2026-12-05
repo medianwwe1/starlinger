@@ -192,6 +192,36 @@ impl BridgeHost {
                         value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
                         value.id
                     }
+                    RegistryKind::Biome => {
+                        let value: crate::worldgen_runtime::JavaBiomeDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java biome definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Dimension | RegistryKind::DimensionType => {
+                        let value: crate::worldgen_runtime::JavaDimensionDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java dimension definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::ChunkGenerator => {
+                        let value: crate::worldgen_runtime::JavaChunkGeneratorDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java chunk generator definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Structure | RegistryKind::StructureSet => {
+                        let value: crate::worldgen_runtime::JavaStructureDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java structure definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::WorldgenFeature => {
+                        let value: crate::worldgen_runtime::JavaOreDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java ore feature definition: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
                     _ => id.clone(),
                 };
                 if definition_id != id {

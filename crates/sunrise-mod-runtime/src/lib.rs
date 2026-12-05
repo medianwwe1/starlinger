@@ -19,6 +19,8 @@ pub mod registry_keys;
 pub mod block_definitions;
 /// Validated Java blocks, items, behaviors, recipes and deterministic loot evaluation.
 pub mod content_runtime;
+/// Validated Java biome, dimension, generator, structure and ore definitions.
+pub mod worldgen_runtime;
 pub mod block_entities;
 /// Immutable hook subscription bitsets, resolved once at installation.
 pub mod subscribers;
