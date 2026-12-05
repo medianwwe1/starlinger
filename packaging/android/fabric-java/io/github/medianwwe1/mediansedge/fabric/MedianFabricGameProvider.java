@@ -1,0 +1,181 @@
+package io.github.medianwwe1.mediansedge.fabric;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.impl.FabricLoaderImpl;
+import net.fabricmc.loader.impl.game.GameProvider;
+import net.fabricmc.loader.impl.game.patch.GameTransformer;
+import net.fabricmc.loader.impl.launch.FabricLauncher;
+import net.fabricmc.loader.impl.metadata.DependencyOverrides;
+import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
+import net.fabricmc.loader.impl.metadata.ModMetadataParser;
+import net.fabricmc.loader.impl.metadata.VersionOverrides;
+import net.fabricmc.loader.impl.util.Arguments;
+import net.fabricmc.loader.impl.util.SystemProperties;
+
+public final class MedianFabricGameProvider implements GameProvider {
+    private static final String GAME_VERSION = "26.3";
+    private Path gameDirectory;
+    private Path providerJar;
+    private Arguments arguments = new Arguments();
+
+    @Override
+    public String getGameId() {
+        return "minecraft-rust";
+    }
+
+    @Override
+    public String getGameName() {
+        return "Minecraft Rust (Median's Edge)";
+    }
+
+    @Override
+    public String getRawGameVersion() {
+        return GAME_VERSION;
+    }
+
+    @Override
+    public String getNormalizedGameVersion() {
+        return GAME_VERSION;
+    }
+
+    @Override
+    public Collection<BuiltinMod> getBuiltinMods() {
+        if (providerJar == null) {
+            throw new IllegalStateException("Median's Edge provider was not initialized");
+        }
+        List<BuiltinMod> mods = new ArrayList<>();
+        mods.add(builtin("minecraft", GAME_VERSION, null));
+        mods.add(builtin("fabric-api-base", "0.1.0+median-edge", "fabric-api"));
+        return Collections.unmodifiableList(mods);
+    }
+
+    private BuiltinMod builtin(String id, String version, String provides) {
+        String json = "{\"schemaVersion\":1,\"id\":\"" + id + "\",\"version\":\"" + version
+                + "\",\"environment\":\"*\""
+                + (provides == null ? "" : ",\"provides\":[\"" + provides + "\"]")
+                + (id.equals("fabric-api-base") ? ",\"depends\":{\"fabricloader\":\">=0.19.3\"}" : "")
+                + "}";
+        try {
+            LoaderModMetadata metadata = ModMetadataParser.parseMetadata(
+                    new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)),
+                    providerJar.toString(),
+                    Collections.<String>emptyList(),
+                    new VersionOverrides(),
+                    new DependencyOverrides(gameDirectory.resolve("config")),
+                    false
+            );
+            return new BuiltinMod(Collections.singletonList(providerJar), metadata);
+        } catch (Exception error) {
+            throw new IllegalStateException("Could not create built-in " + id + " mod metadata", error);
+        }
+    }
+
+    @Override
+    public String getEntrypoint() {
+        return "io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider";
+    }
+
+    @Override
+    public Path getLaunchDirectory() {
+        return gameDirectory;
+    }
+
+    @Override
+    public boolean requiresUrlClassLoader() {
+        return false;
+    }
+
+    @Override
+    public Set<BuiltinTransform> getBuiltinTransforms(String className) {
+        return EnumSet.of(BuiltinTransform.CLASS_TWEAKS);
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return true;
+    }
+
+    @Override
+    public boolean locateGame(FabricLauncher launcher, String[] args) {
+        arguments = new Arguments();
+        arguments.parse(args);
+        String gamePath = System.getProperty("median.fabric.gameDir");
+        String bridgePath = System.getProperty("median.fabric.providerJar");
+        if (gamePath == null || bridgePath == null) return false;
+        gameDirectory = Paths.get(gamePath).toAbsolutePath().normalize();
+        providerJar = Paths.get(bridgePath).toAbsolutePath().normalize();
+        return Files.isDirectory(gameDirectory) && Files.isRegularFile(providerJar);
+    }
+
+    @Override
+    public void initialize(FabricLauncher launcher) {
+        try {
+            Files.createDirectories(gameDirectory.resolve("java-mods"));
+            Files.createDirectories(gameDirectory.resolve("config"));
+        } catch (Exception error) {
+            throw new IllegalStateException("Could not prepare the Fabric profile directories", error);
+        }
+        System.setProperty("fabric.modsFolder", gameDirectory.resolve("java-mods").toString());
+        System.setProperty(SystemProperties.GAME_VERSION, GAME_VERSION);
+        launcher.addToClassPath(providerJar);
+    }
+
+    @Override
+    public GameTransformer getEntrypointTransformer() {
+        return new GameTransformer();
+    }
+
+    @Override
+    public void unlockClassPath(FabricLauncher launcher) {
+    }
+
+    @Override
+    public void launch(ClassLoader loader) {
+        Thread.currentThread().setContextClassLoader(loader);
+        FabricLoaderImpl fabric = FabricLoaderImpl.INSTANCE;
+        fabric.prepareModInit(gameDirectory, null);
+        fabric.invokeEntrypoints("main", ModInitializer.class, ModInitializer::onInitialize);
+        fabric.invokeEntrypoints("client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
+        StringBuilder loaded = new StringBuilder();
+        for (ModContainer mod : fabric.getAllMods()) {
+            if (loaded.length() > 0) loaded.append(", ");
+            loaded.append(mod.getMetadata().getId());
+        }
+        System.out.println("Median's Edge Fabric Loader initialized " + fabric.getAllMods().size()
+                + " mod(s): " + loaded);
+    }
+
+    @Override
+    public Arguments getArguments() {
+        return arguments;
+    }
+
+    @Override
+    public String[] getLaunchArguments(boolean sanitize) {
+        return arguments.toArray();
+    }
+
+    @Override
+    public String getRuntimeNamespace(String defaultNamespace) {
+        return defaultNamespace;
+    }
+
+    @Override
+    public String getDefaultModDistributionNamespace(String defaultNamespace) {
+        return defaultNamespace;
+    }
+}

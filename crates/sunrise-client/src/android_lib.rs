@@ -184,24 +184,31 @@ fn start_java_mod_runtime() {
         );
     }
 
-    let mut classpath = Vec::new();
-    let mut included = std::collections::BTreeSet::new();
+    let fabric_runtime = private.join("fabric-runtime");
+    let loader_jar = fabric_runtime.join("fabric-loader.jar");
+    let provider_jar = fabric_runtime.join("median-edge-fabric-provider.jar");
+    let runtime_libraries = [
+        "asm-9.10.1.jar",
+        "asm-analysis-9.10.1.jar",
+        "asm-commons-9.10.1.jar",
+        "asm-tree-9.10.1.jar",
+        "asm-util-9.10.1.jar",
+        "sponge-mixin-0.17.5+mixin.0.8.7.jar",
+    ];
+    if !loader_jar.is_file() || !provider_jar.is_file()
+        || runtime_libraries.iter().any(|name| !fabric_runtime.join(name).is_file())
+    {
+        log::warn!("Fabric runtime: packaged Loader, provider, or transformation libraries are missing");
+        return;
+    }
+    let mut classpath = vec![loader_jar, provider_jar.clone()];
+    classpath.extend(runtime_libraries.iter().map(|name| fabric_runtime.join(name)));
     let mut plan_mods = Vec::new();
     for id in &resolution.order {
         let Some(artifact) = artifacts.iter().find(|artifact| artifact.id == *id) else {
             log::warn!("Fabric dependencies: resolved mod {id} has no installed JAR");
             return;
         };
-        let jar_path = profile.join(&artifact.jar);
-        if included.insert(jar_path.clone()) {
-            classpath.push(jar_path);
-        }
-        for nested in &artifact.nested_jars {
-            let nested_path = profile.join(nested);
-            if included.insert(nested_path.clone()) {
-                classpath.push(nested_path);
-            }
-        }
         let entrypoints: serde_json::Map<String, serde_json::Value> = artifact
             .metadata
             .entrypoints
@@ -239,7 +246,7 @@ fn start_java_mod_runtime() {
     let runtime_plan = serde_json::json!({
         "schema_version": 1,
         "runtime": "android-openjdk",
-        "loader_state": "fabric_loader_not_integrated",
+        "loader_state": "fabric_loader_0.20.1_initializing",
         "mod_order": resolution.order,
         "mods": plan_mods,
         "classpath_entries": classpath.len(),
@@ -260,16 +267,33 @@ fn start_java_mod_runtime() {
         classpath.len()
     );
     let native_library_dir = sunrise_client::android::library_dir();
-    match sunrise_mod_runtime::java_runtime::start_and_probe(
+    match sunrise_mod_runtime::java_runtime::start_and_launch_fabric(
         &runtime_home,
         native_library_dir.as_deref(),
         &classpath,
+        &profile,
+        &provider_jar,
     ) {
-        Ok(value) => log::info!(
-            "Java runtime: embedded OpenJDK executed its bytecode probe ({value}); {} mod classpath JAR(s) ready. Fabric Loader is not active yet.",
-            classpath.len()
-        ),
-        Err(error) => log::error!("Java runtime: embedded OpenJDK startup failed: {error}"),
+        Ok(value) => {
+            log::info!(
+                "Fabric Loader 0.20.1 initialized in the embedded JVM (probe {value}); {} runtime libraries loaded. Mixin and class-tweaker transformers are active.",
+                classpath.len()
+            );
+            let mut active_plan = runtime_plan;
+            active_plan["loader_state"] = serde_json::json!("fabric_loader_0.20.1_active");
+            if let Err(error) = std::fs::write(
+                &plan_path,
+                serde_json::to_vec_pretty(&active_plan).unwrap_or_default(),
+            ) {
+                log::warn!("Fabric runtime: could not update active plan {}: {error}", plan_path.display());
+            }
+        }
+        Err(error) => {
+            log::error!("Fabric Loader initialization failed: {error}");
+            let mut failed_plan = runtime_plan;
+            failed_plan["loader_state"] = serde_json::json!("fabric_loader_failed");
+            let _ = std::fs::write(&plan_path, serde_json::to_vec_pretty(&failed_plan).unwrap_or_default());
+        }
     }
 }
 

@@ -1,9 +1,7 @@
-//! Embedded OpenJDK host for Java mod bytecode.
+//! Embedded OpenJDK host for Java mod bytecode and Fabric Loader.
 //!
-//! The VM is created in the game process through JNI_CreateJavaVM. It is deliberately separate
-//! from Fabric: this milestone proves bytecode execution and makes a verified classpath available;
-//! Fabric Loader, Minecraft facades and Mixin transformation are subsequent milestones.
-
+//! The Rust game remains authoritative. Fabric Loader runs in an isolated Java class loader;
+//! its custom GameProvider exposes the compatibility facade and invokes mod entrypoints.
 use jni::JavaVM;
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
 use std::{
@@ -14,7 +12,7 @@ use std::{
 
 const PROBE_CLASS: &[u8] = &[
     0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x3d, 0x00, 0x0c, 0x0a, 0x00,
-    0x02, 0x00, 0x03, 0x07, 0x00, 0x04, 0x0c, 0x00, 0x05, 0x00, 0x06, 0x01,
+    0x02, 0xx0, 0x03, 0x07, 0x00, 0x04, 0x0c, 0x00, 0x05, 0x00, 0x06, 0x01,
     0x00, 0x10, 0x6a, 0x61, 0x76, 0x61, 0x2f, 0x6c, 0x61, 0x6e, 0x67, 0x2f,
     0x4f, 0x62, 0x6a, 0x65, 0x63, 0x74, 0x01, 0x00, 0x06, 0x3c, 0x69, 0x6e,
     0x69, 0x74, 0x3e, 0x01, 0x00, 0x03, 0x28, 0x29, 0x56, 0x07, 0x00, 0x08,
@@ -40,6 +38,7 @@ struct EmbeddedJvm {
     vm: JavaVM,
     _libraries: Vec<Library>,
     probe_value: i32,
+    fabric_started: bool,
 }
 
 impl EmbeddedJvm {
@@ -47,6 +46,7 @@ impl EmbeddedJvm {
         runtime_home: &Path,
         native_library_dir: Option<&Path>,
         classpath: &[PathBuf],
+        system_properties: &[String],
     ) -> Result<Self, String> {
         let mut libraries = Vec::new();
 
@@ -96,7 +96,7 @@ impl EmbeddedJvm {
             .collect::<Vec<_>>()
             .join(":");
 
-        let option_text = [
+        let mut option_text = vec![
             format!("-Djava.home={}", runtime_home.display()),
             format!("-Djava.class.path={classpath}"),
             format!("-Djava.library.path={library_paths}"),
@@ -108,6 +108,7 @@ impl EmbeddedJvm {
             "-XX:-UsePerfData".to_owned(),
             "-XX:-UseContainerSupport".to_owned(),
         ];
+        option_text.extend(system_properties.iter().cloned());
         let mut option_strings = option_text
             .iter()
             .map(|value| CString::new(value.as_str()).map_err(|_| "Java VM option contains a NUL byte".to_owned()))
@@ -127,7 +128,13 @@ impl EmbeddedJvm {
         };
         let mut raw_vm = std::ptr::null_mut::<jni::sys::JavaVM>();
         let mut raw_env = std::ptr::null_mut::<jni::sys::JNIEnv>();
-        let status = unsafe { create_vm(&mut raw_vm, &mut raw_env as *mut *mut jni::sys::JNIEnv as *mut *mut c_void, &mut args as *mut jni::sys::JavaVMInitArgs as *mut c_void) };
+        let status = unsafe {
+            create_vm(
+                &mut raw_vm,
+                &mut raw_env as *mut *mut jni::sys::JNIEnv as *mut *mut c_void,
+                &mut args as *mut jni::sys::JavaVMInitArgs as *mut c_void,
+            )
+        };
         if status != 0 || raw_vm.is_null() || raw_env.is_null() {
             return Err(format!("OpenJDK could not create its embedded VM (JNI status {status})"));
         }
@@ -140,6 +147,7 @@ impl EmbeddedJvm {
             vm,
             _libraries: libraries,
             probe_value,
+            fabric_started: false,
         })
     }
 }
@@ -173,6 +181,30 @@ fn execute_probe(vm: &JavaVM) -> Result<i32, String> {
         .map_err(|error| format!("The embedded JVM could not execute its bytecode probe: {error}"))
 }
 
+fn execute_fabric_loader(vm: &JavaVM) -> Result<(), String> {
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|error| format!("Cannot attach game thread for Fabric Loader: {error}"))?;
+    let args = env
+        .new_object_array(0, "java/lang/String", jni::objects::JObject::null())
+        .map_err(|error| format!("Cannot create Fabric Loader arguments: {error}"))?;
+    let args = jni::objects::JObject::from(args);
+    let result = env.call_static_method(
+        "net/fabricmc/loader/impl/launch/knot/KnotClient",
+        "main",
+        "([Ljava/lang/String;)V",
+        &[jni::objects::JValue::Object(&args)],
+    );
+    if let Err(error) = result {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        return Err(format!("Fabric Loader initialization failed: {error}"));
+    }
+    Ok(())
+}
+
 static JVM: OnceLock<Mutex<Option<EmbeddedJvm>>> = OnceLock::new();
 
 /// Start OpenJDK inside the current process and execute a real classfile as a runtime self-test.
@@ -187,9 +219,46 @@ pub fn start_and_probe(
         .lock()
         .map_err(|_| "Embedded Java VM state is unavailable".to_owned())?;
     if state.is_none() {
-        *state = Some(EmbeddedJvm::start(runtime_home, native_library_dir, classpath)?);
+        *state = Some(EmbeddedJvm::start(runtime_home, native_library_dir, classpath, &[])?);
     }
     Ok(state.as_ref().expect("VM was initialized").probe_value)
+}
+
+/// Start the embedded VM with the real Fabric runtime and invoke KnotClient. The GameProvider
+/// initializes Fabric's mod discovery, Mixin transformer, class tweakers and entrypoint lifecycle.
+pub fn start_and_launch_fabric(
+    runtime_home: &Path,
+    native_library_dir: Option<&Path>,
+    classpath: &[PathBuf],
+    game_dir: &Path,
+    provider_jar: &Path,
+) -> Result<i32, String> {
+    let properties = vec![
+        format!("-Dmedian.fabric.gameDir={}", game_dir.display()),
+        format!("-Dmedian.fabric.providerJar={}", provider_jar.display()),
+        "-Dmedian.fabric.gameVersion=26.3".to_owned(),
+    ];
+    let state = JVM.get_or_init(|| Mutex::new(None));
+    let mut state = state
+        .lock()
+        .map_err(|_| "Embedded Java VM state is unavailable".to_owned())?;
+    if state.is_none() {
+        *state = Some(EmbeddedJvm::start(
+            runtime_home,
+            native_library_dir,
+            classpath,
+            &properties,
+        )?);
+    }
+    let embedded = state.as_mut().expect("VM was initialized");
+    if embedded.fabric_started {
+        return Ok(embedded.probe_value);
+    }
+    if let Err(error) = execute_fabric_loader(&embedded.vm) {
+        return Err(error);
+    }
+    embedded.fabric_started = true;
+    Ok(embedded.probe_value)
 }
 
 #[cfg(all(test, target_os = "linux"))]

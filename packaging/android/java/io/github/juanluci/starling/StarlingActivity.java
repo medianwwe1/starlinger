@@ -50,6 +50,11 @@ import android.security.keystore.KeyProperties;
 import android.system.ErrnoException;
 import android.system.Os;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -136,6 +141,76 @@ public class StarlingActivity extends NativeActivity {
         System.loadLibrary("sunrise_android");
     }
 
+
+    private void installFabricRuntime() {
+        File root = new File(getFilesDir(), "fabric-runtime");
+        File loader = new File(root, "fabric-loader.jar");
+        File provider = new File(root, "median-edge-fabric-provider.jar");
+        if (loader.isFile() && provider.isFile()) return;
+
+        File staging = new File(getFilesDir(), "fabric-runtime-staging");
+        deleteTree(staging);
+        if (!staging.mkdirs()) {
+            android.util.Log.w("starling", "Could not create the Fabric runtime directory");
+            return;
+        }
+
+        try (InputStream input = getAssets().open("fabric-runtime.zip");
+             ZipInputStream zip = new ZipInputStream(input)) {
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (entry.isDirectory() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+                        || !(name.equals("fabric-loader.jar")
+                        || name.equals("median-edge-fabric-provider.jar")
+                        || name.equals("asm-9.10.1.jar")
+                        || name.equals("asm-analysis-9.10.1.jar")
+                        || name.equals("asm-commons-9.10.1.jar")
+                        || name.equals("asm-tree-9.10.1.jar")
+                        || name.equals("asm-util-9.10.1.jar")
+                        || name.equals("sponge-mixin-0.17.5+mixin.0.8.7.jar"))) {
+                    throw new IOException("Unexpected Fabric runtime archive entry: " + name);
+                }
+                File output = new File(staging, name);
+                try (FileOutputStream stream = new FileOutputStream(output)) {
+                    int count;
+                    while ((count = zip.read(buffer)) != -1) {
+                        total += count;
+                        if (total > 24L * 1024L * 1024L) {
+                            throw new IOException("Fabric runtime archive exceeds its size limit");
+                        }
+                        stream.write(buffer, 0, count);
+                    }
+                }
+                zip.closeEntry();
+            }
+            if (!new File(staging, "fabric-loader.jar").isFile()
+                    || !new File(staging, "median-edge-fabric-provider.jar").isFile()) {
+                throw new IOException("Fabric runtime archive is incomplete");
+            }
+            deleteTree(root);
+            if (!staging.renameTo(root)) {
+                throw new IOException("Could not activate the extracted Fabric runtime");
+            }
+        } catch (Exception error) {
+            deleteTree(staging);
+            android.util.Log.w("starling", "Fabric runtime extraction failed; Java mods will be disabled", error);
+        }
+    }
+
+    private static void deleteTree(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteTree(child);
+            }
+        }
+        file.delete();
+    }
+
     /** The keyboard's height in window pixels, 0 when it is hidden (android_lib.rs). */
     private static native void onImeHeight(int pixels);
 
@@ -201,6 +276,7 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         StartupRecovery.begin(this);
+        installFabricRuntime();
         loadGame();
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(sharedFolder(this));

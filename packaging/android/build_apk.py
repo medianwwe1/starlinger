@@ -23,9 +23,11 @@ SUNRISE_ANDROID_KEYSTORE it signs with a debug key kept in target/android.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import urllib.request
 import shutil
 import subprocess
 import sys
@@ -308,6 +310,105 @@ def zip_folder(folder, archive):
             z.writestr(info, file.read_bytes())
 
 
+
+FABRIC_LOADER_VERSION = "0.20.1"
+FABRIC_RUNTIME_ARTIFACTS = (
+    ("org/ow2/asm/asm/9.10.1/asm-9.10.1.jar", "asm-9.10.1.jar", "ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb"),
+    ("org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar", "asm-analysis-9.10.1.jar", "dede75a21306b65974ecd8f87114ff6970f09fb794157a4ca09ab25c888c2bfc"),
+    ("org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar", "asm-commons-9.10.1.jar", "6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895"),
+    ("org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar", "asm-tree-9.10.1.jar", "3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b"),
+    ("org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar", "asm-util-9.10.1.jar", "1bb99d091fba2597dc6d51193e9bbcf0d8447e7ed96bd8f0198b18152f09655c"),
+    ("net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar", "sponge-mixin-0.17.5+mixin.0.8.7.jar", "03f0065023bfc3045d71bfb99872451d9ad5a0800a5a0dac34ab8c7d5c134f5d"),
+)
+
+
+def download_pinned(url, destination, expected_sha256):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file():
+        digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+        if digest == expected_sha256:
+            return destination
+        destination.unlink()
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(url, timeout=90) as response, temporary.open("wb") as output:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                output.write(chunk)
+        actual = digest.hexdigest()
+        if actual != expected_sha256:
+            raise RuntimeError(f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {actual}")
+        temporary.replace(destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return destination
+
+
+def fabric_runtime(out, assets_folder):
+    """Build the JVM-side Fabric provider and package pinned Loader/Mixin/ASM libraries."""
+    runtime = out / "fabric-runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    loader_url = (
+        f"https://maven.fabricmc.net/net/fabricmc/fabric-loader/{FABRIC_LOADER_VERSION}/"
+        f"fabric-loader-{FABRIC_LOADER_VERSION}.jar"
+    )
+    loader_path = runtime / "fabric-loader.jar"
+    if not loader_path.is_file():
+        checksum_text = urllib.request.urlopen(loader_url + ".sha256", timeout=60).read().decode("ascii")
+        match = re.search(r"[0-9a-fA-F]{64}", checksum_text)
+        if not match:
+            raise RuntimeError("Fabric Loader Maven repository returned no SHA-256 checksum")
+        download_pinned(loader_url, loader_path, match.group(0).lower())
+    else:
+        checksum_text = urllib.request.urlopen(loader_url + ".sha256", timeout=60).read().decode("ascii")
+        match = re.search(r"[0-9a-fA-F]{64}", checksum_text)
+        if not match or hashlib.sha256(loader_path.read_bytes()).hexdigest() != match.group(0).lower():
+            loader_path.unlink()
+            download_pinned(loader_url, loader_path, match.group(0).lower() if match else "")
+
+    libraries = []
+    for coordinate_path, filename, digest in FABRIC_RUNTIME_ARTIFACTS:
+        path = download_pinned(
+            "https://maven.fabricmc.net/" + coordinate_path,
+            runtime / filename,
+            digest,
+        )
+        libraries.append(path)
+
+    classes = runtime / "provider-classes"
+    shutil.rmtree(classes, ignore_errors=True)
+    classes.mkdir()
+    sources = sorted((HERE / "fabric-java").rglob("*.java"))
+    if not sources:
+        raise RuntimeError("Median's Edge Fabric GameProvider Java sources are missing")
+    compile_cp = os.pathsep.join([str(loader_path), *(str(path) for path in libraries)])
+    run("javac", "--release", "8", "-encoding", "UTF-8", "-classpath", compile_cp, "-d", classes, *sources)
+    provider_jar = runtime / "median-edge-fabric-provider.jar"
+    with zipfile.ZipFile(provider_jar, "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in sorted(classes.rglob("*.class")):
+            archive.write(file, file.relative_to(classes).as_posix())
+        archive.writestr(
+            "META-INF/services/net.fabricmc.loader.impl.game.GameProvider",
+            "io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider\n",
+        )
+
+    bundle = assets_folder / "fabric-runtime.zip"
+    with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
+        for file in [loader_path, provider_jar, *libraries]:
+            archive.write(file, file.name)
+    print(
+        "build_apk: Fabric Loader "
+        + FABRIC_LOADER_VERSION
+        + " provider, Mixin, and ASM runtime packaged"
+    )
+    return bundle
+
+
 def assets(out, abi=None):
     """The APK's assets/: prepare-kit.zip (PREPARE_KIT, with the paths sunrise-prepare reads),
     lowbudget.zip, the skin the setup draws the menus with (packaging/lowbudget/pack, made by its
@@ -318,6 +419,7 @@ def assets(out, abi=None):
     folder = out / "assets"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
+    fabric_runtime(out, folder)
     fonts = folder / "diagnostic-fonts"
     fonts.mkdir()
     for name in ("Geist-Regular.ttf", "Geist-SemiBold.ttf"):
