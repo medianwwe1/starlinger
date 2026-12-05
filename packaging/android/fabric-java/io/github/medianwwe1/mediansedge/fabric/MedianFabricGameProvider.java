@@ -181,28 +181,38 @@ public final class MedianFabricGameProvider implements GameProvider {
     }
 
     public static void fireClientTickEnd() {
-        ClassLoader loader = fabricClassLoader;
-        if (loader == null) return;
+        invokeClientTick("fireEnd");
+    }
+
+    private static Class<?> clientTickEventsClass() {
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        if (loader == null) loader = fabricClassLoader;
+        if (loader == null) loader = MedianFabricGameProvider.class.getClassLoader();
         try {
-            Class<?> events = Class.forName(
+            return Class.forName(
                     "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents", true, loader);
-            events.getMethod("fireEnd").invoke(null);
-        } catch (ClassNotFoundException ignored) {
+        } catch (ClassNotFoundException error) {
+            throw new IllegalStateException(
+                    "Fabric client tick events are missing from the active Knot classloader "
+                            + loader + "; context=" + Thread.currentThread().getContextClassLoader()
+                            + "; provider=" + MedianFabricGameProvider.class.getClassLoader(),
+                    error);
+        }
+    }
+
+    private static void invokeClientTick(String method) {
+        try {
+            clientTickEventsClass().getMethod(method).invoke(null);
         } catch (ReflectiveOperationException error) {
-            throw new IllegalStateException("Fabric client tick event dispatch failed", error);
+            throw new IllegalStateException("Fabric client tick event dispatch failed for " + method, error);
         }
     }
 
     private static void invokeClientTick(String method, boolean paused) {
-        ClassLoader loader = fabricClassLoader;
-        if (loader == null) return;
         try {
-            Class<?> events = Class.forName(
-                    "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents", true, loader);
-            events.getMethod(method, boolean.class).invoke(null, paused);
-        } catch (ClassNotFoundException ignored) {
+            clientTickEventsClass().getMethod(method, boolean.class).invoke(null, paused);
         } catch (ReflectiveOperationException error) {
-            throw new IllegalStateException("Fabric client tick event dispatch failed", error);
+            throw new IllegalStateException("Fabric client tick event dispatch failed for " + method, error);
         }
     }
 
