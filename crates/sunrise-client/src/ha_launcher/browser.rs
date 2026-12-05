@@ -336,16 +336,16 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
         }
         Kind::Mod => {
             if !loaders.iter().any(|l| java::LOADERS.contains(&l.as_str())) {
-                Support::No("Not a Fabric, NeoForge or Forge mod.".into())
-            } else if !game_versions.iter().any(|v| portable_version(v)) {
-                let newest = newest_release(game_versions).unwrap_or("an unknown version");
-                Support::No(format!(
-                    "Made for {newest}: Sunrise ports mods made for 1.21 and later."
-                ))
-            } else {
+                Support::No("Not a Fabric, NeoForge, Forge or Quilt mod.".into())
+            } else if game_versions.iter().any(|v| v == GAME) {
                 Support::Partial(
-                    "Not checked yet: the launcher reads its jar to say what of it ports.".into(),
+                    "Java mod detected. Its JAR still needs compatibility inspection; Java entrypoints and Minecraft runtime hooks are not active yet.".into(),
                 )
+            } else {
+                let newest = newest_release(game_versions).unwrap_or("an unspecified Minecraft version");
+                Support::Partial(format!(
+                    "Targets Minecraft {newest}, not this game's version {GAME}. The JAR can still be inspected for portable content; Java runtime compatibility is not verified."
+                ))
             }
         }
     }
@@ -408,7 +408,10 @@ pub fn pick(kind: Kind, versions: &[Version], everything: bool) -> Option<&Versi
             .clone()
             .filter(java)
             .find(made_for)
-            .or_else(|| usable.filter(java).find(|v| everything && ported(v)));
+            .or_else(|| usable.clone().filter(java).find(|v| everything && ported(v)))
+            // In "show everything" mode allow older/newer Java mod builds through to the
+            // JAR checker instead of excluding them solely because their MC version differs.
+            .or_else(|| usable.filter(java).find(|_| everything));
     }
     if kind == Kind::DataPack {
         // Most data packs on Modrinth ship a mod build too: only the data pack files.
@@ -429,6 +432,47 @@ pub fn pick(kind: Kind, versions: &[Version], everything: bool) -> Option<&Versi
         return Some(v);
     }
     usable.find(|v| everything && support(kind, &v.game_versions, &v.loaders).installable())
+}
+
+#[cfg(test)]
+mod java_mod_compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn fabric_mods_for_other_minecraft_versions_are_inspectable_not_hidden_as_unsupported() {
+        let old = vec!["1.16.5".to_owned()];
+        let fabric = vec!["fabric".to_owned()];
+        assert!(matches!(support(Kind::Mod, &old, &fabric), Support::Partial(_)));
+        assert!(matches!(support(Kind::Mod, &[GAME.to_owned()], &fabric), Support::Partial(_)));
+        assert!(matches!(
+            support(Kind::Mod, &old, &["datapack".to_owned()]),
+            Support::No(_)
+        ));
+    }
+
+    #[test]
+    fn show_everything_can_choose_a_java_build_for_an_older_game_version() {
+        let version = Version {
+            id: "old-fabric".into(),
+            number: "1.0".into(),
+            published: "2020-01-01".into(),
+            game_versions: vec!["1.16.5".into()],
+            loaders: vec!["fabric".into()],
+            files: vec![FileRef {
+                url: "https://cdn.modrinth.com/old.jar".into(),
+                name: "old.jar".into(),
+                size: 1,
+                sha512: Some("ab".repeat(64)),
+                sha256: None,
+                sha1: None,
+                primary: true,
+            }],
+            required: Vec::new(),
+            blocked: None,
+        };
+        assert_eq!(pick(Kind::Mod, &[version.clone()], true).unwrap().id, version.id);
+        assert!(pick(Kind::Mod, &[version], false).is_none());
+    }
 }
 
 /// A file name from a source, kept only when it is one plain name: no folders, no `..`, no
