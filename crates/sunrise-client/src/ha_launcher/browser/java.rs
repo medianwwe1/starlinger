@@ -409,11 +409,11 @@ impl Job<'_> {
             skipped,
             namespaces: check.namespaces.clone(),
         };
-        installed.entries.retain(|e| !ours(e));
-        installed.entries.push(entry.clone());
         if let Some(id) = runtime_id {
             entry.skipped.push(format!("Fabric bytecode saved for runtime as java-mods/{id}.jar; Loader execution is still experimental."));
         }
+        installed.entries.retain(|e| !ours(e));
+        installed.entries.push(entry.clone());
         installed.save(home)?;
         done.push(entry);
         Ok(())
@@ -486,6 +486,33 @@ pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fabric_runtime_install_saves_metadata_and_nested_jars_for_discovery() {
+        use std::io::Write;
+        let home = std::env::temp_dir().join(format!("sunrise-fabric-runtime-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let source = home.join("source.jar");
+        let metadata = r#"{"schemaVersion":1,"id":"runtime_example","version":"1.0.0","jars":[{"file":"META-INF/jars/library.jar"}]}"#;
+        let mut archive = zip::ZipWriter::new(fs::File::create(&source).unwrap());
+        archive.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(metadata.as_bytes()).unwrap();
+        archive.start_file("META-INF/jars/library.jar", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"nested library").unwrap();
+        archive.finish().unwrap();
+
+        assert_eq!(install_runtime_artifact_from_jar(&source, &home).unwrap().as_deref(), Some("runtime_example"));
+        let found = sunrise_mod_package::java_classpath::discover_mod_artifacts(&home).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "runtime_example");
+        assert_eq!(found[0].nested_jars.len(), 1);
+        assert!(home.join("java-mods/runtime_example.libraries/META-INF/jars/library.jar").is_file());
+
+        remove_runtime_artifact(&home, "runtime_example");
+        assert!(sunrise_mod_package::java_classpath::discover_mod_artifacts(&home).unwrap().is_empty());
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn replacing_a_mod_keeps_the_previous_copy_until_the_new_one_is_committed() {
