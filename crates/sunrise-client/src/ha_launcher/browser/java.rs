@@ -73,15 +73,18 @@ pub fn check_file(
     let part = dir.with_extension("part");
     let _ = fs::remove_dir_all(&part);
     let result = check::check(&jar, &part);
-    let _ = fs::remove_file(&jar);
     let c = result.inspect_err(|_| {
         let _ = fs::remove_dir_all(&part);
+        let _ = fs::remove_file(&jar);
     })?;
     if c.verdict == Verdict::No {
         for d in ["carry", "outside"] {
             let _ = fs::remove_dir_all(part.join(d));
         }
     }
+    // Keep the checked source JAR for the Java runtime as well as the content-port cache.
+    fs::rename(&jar, part.join("original.jar"))
+        .map_err(|e| format!("could not preserve checked Java mod JAR: {e}"))?;
     let _ = fs::remove_dir_all(&dir);
     fs::rename(&part, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(c)
@@ -154,6 +157,113 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
+/** Installs the original Fabric JAR for the Java runtime, independently of the
+ * Sunrise content port. The source JAR is copied into java-mods with a validated metadata
+ * sidecar and extracted nested libraries, so the runtime can discover it deterministically.
+ */
+fn install_runtime_artifact_from_jar(jar: &Path, home: &Path) -> Result<Option<String>, String> {
+    use sunrise_mod_package::fabric::Metadata;
+
+    let metadata = match Metadata::from_jar(jar) {
+        Ok(metadata) => metadata,
+        Err(error) if error.contains("fabric.mod.json") => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let directory = home.join("java-mods");
+    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let id = &metadata.id;
+    let target_jar = directory.join(format!("{id}.jar"));
+    let target_sidecar = directory.join(format!("{id}.fabric.json"));
+    let target_libraries = directory.join(format!("{id}.libraries"));
+
+    let any_existing = target_jar.exists() || target_sidecar.exists() || target_libraries.exists();
+    if any_existing {
+        let existing = fs::read_to_string(&target_sidecar)
+            .ok()
+            .and_then(|raw| Metadata::parse(&raw).ok());
+        if existing.as_ref().is_none_or(|old| old.id != *id) || !target_jar.is_file() {
+            return Err(format!("java-mods/{id} already exists and is not a managed Fabric install"));
+        }
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let stage = directory.join(format!(".{id}.stage-{nonce}"));
+    let backup = directory.join(format!(".{id}.backup-{nonce}"));
+    fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    let staged_jar = stage.join(format!("{id}.jar"));
+    let staged_sidecar = stage.join(format!("{id}.fabric.json"));
+    let staged_libraries = stage.join(format!("{id}.libraries"));
+    let prepared = (|| -> Result<(), String> {
+        fs::copy(jar, &staged_jar).map_err(|e| e.to_string())?;
+        let metadata_json = Metadata::read_json_from_jar(jar)?;
+        fs::write(&staged_sidecar, metadata_json).map_err(|e| e.to_string())?;
+        metadata.extract_nested_jars(jar, &staged_libraries)?;
+        Ok(())
+    })();
+    if let Err(error) = prepared {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+
+    let old_paths = [&target_jar, &target_sidecar, &target_libraries];
+    let mut backed_up: Vec<(PathBuf, PathBuf)> = Vec::new();
+    if any_existing {
+        fs::create_dir(&backup).map_err(|e| e.to_string())?;
+        for path in old_paths {
+            if path.exists() {
+                let destination = backup.join(path.file_name().unwrap());
+                if let Err(error) = fs::rename(path, &destination) {
+                    for (original, saved) in backed_up.iter().rev() {
+                        let _ = fs::rename(saved, original);
+                    }
+                    let _ = fs::remove_dir_all(&backup);
+                    let _ = fs::remove_dir_all(&stage);
+                    return Err(format!("could not preserve previous Fabric artifact: {error}"));
+                }
+                backed_up.push((path.to_path_buf(), destination));
+            }
+        }
+    }
+
+    let staged_paths = [&staged_jar, &staged_sidecar, &staged_libraries];
+    let final_paths = [&target_jar, &target_sidecar, &target_libraries];
+    for (source, target) in staged_paths.into_iter().zip(final_paths) {
+        if let Err(error) = fs::rename(source, target) {
+            for installed in final_paths {
+                if installed.exists() {
+                    let _ = if installed.is_dir() { fs::remove_dir_all(installed) } else { fs::remove_file(installed) };
+                }
+            }
+            for (original, saved) in backed_up.iter().rev() {
+                let _ = fs::rename(saved, original);
+            }
+            let _ = fs::remove_dir_all(&backup);
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!("could not commit Fabric artifact {}: {error}", target.display()));
+        }
+    }
+    let _ = fs::remove_dir_all(&stage);
+    let _ = fs::remove_dir_all(&backup);
+    Ok(Some(id.clone()))
+}
+
+/// Removes only a Fabric runtime artifact whose sidecar still identifies the expected mod.
+fn remove_runtime_artifact(home: &Path, id: &str) {
+    use sunrise_mod_package::fabric::Metadata;
+    let directory = home.join("java-mods");
+    let sidecar = directory.join(format!("{id}.fabric.json"));
+    let owned = fs::read_to_string(&sidecar)
+        .ok()
+        .and_then(|raw| Metadata::parse(&raw).ok())
+        .is_some_and(|metadata| metadata.id == id);
+    if !owned { return; }
+    let _ = fs::remove_file(directory.join(format!("{id}.jar")));
+    let _ = fs::remove_file(sidecar);
+    let _ = fs::remove_dir_all(directory.join(format!("{id}.libraries")));
+}
+
 /// Installs the Java mod `project`: checked, carried over into `sunrise-mods/<id>/` and turned
 /// on, with the mods it requires that port too. A required mod with nothing to port (a library)
 /// is listed in what was skipped. Returns the entries installed, the asked-for one last.
@@ -224,6 +334,20 @@ impl Job<'_> {
             }
         }
         let file = version.file().expect("pick keeps versions with a file");
+        let checked_source_jar = checked_dir(home, file)
+            .expect("checked above")
+            .join("original.jar");
+        let runtime_id = if project.loaders.iter().any(|loader| loader == "fabric") {
+            match install_runtime_artifact_from_jar(&checked_source_jar, home) {
+                Ok(id) => id,
+                Err(error) => {
+                    skipped.push(format!("Fabric runtime install: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let carry = checked_dir(home, file)
             .expect("checked above")
             .join("carry");
@@ -267,7 +391,7 @@ impl Job<'_> {
         }
         set_enabled(home, &check.mod_id, true)?;
         let (algo, hash) = file.checksum().expect("checked files have one");
-        let entry = Entry {
+        let mut entry = Entry {
             source: project.source,
             project: project.id.clone(),
             slug: project.slug.clone(),
@@ -285,6 +409,9 @@ impl Job<'_> {
         };
         installed.entries.retain(|e| !ours(e));
         installed.entries.push(entry.clone());
+        if let Some(id) = runtime_id {
+            entry.skipped.push(format!("Fabric bytecode saved for runtime as java-mods/{id}.jar; Loader execution is still experimental."));
+        }
         installed.save(home)?;
         done.push(entry);
         Ok(())
@@ -349,7 +476,9 @@ pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", entry.file)),
     }
-    set_enabled(home, id, false)
+    set_enabled(home, id, false)?;
+    remove_runtime_artifact(home, id);
+    Ok(())
 }
 
 #[cfg(test)]
