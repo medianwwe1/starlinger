@@ -8,6 +8,8 @@ pub mod capability_generations;
 pub mod engine_channels;
 /// Versioned, bounded protocol between Java mods and the Rust game.
 pub mod java_bridge;
+/// Validated custom mob definitions and deterministic, engine-neutral AI goal evaluation.
+pub mod entity_ai;
 /// In-process OpenJDK host and real Java bytecode execution probe (Android and Linux).
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub mod java_runtime;
