@@ -11,6 +11,8 @@ pub mod enabled;
 pub mod fabric;
 /// Fabric Mixin configuration and access-widener preflight parsing.
 pub mod fabric_transform;
+/// Validation of Mixin and access-widener resources before Java guest startup.
+pub mod fabric_preflight;
 pub mod extension_tags;
 pub mod game_identity;
 #[cfg(all(
