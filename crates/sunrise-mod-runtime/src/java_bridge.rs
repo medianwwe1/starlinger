@@ -285,6 +285,36 @@ mod tests {
     }
 
     #[test]
+    fn validates_java_custom_entity_definitions_and_ai_goals() {
+        let mut host = BridgeHost::new("example").unwrap();
+        host.start().unwrap();
+        let definition = serde_json::json!({
+            "id": "example:brute",
+            "width": 0.9,
+            "height": 2.2,
+            "max_health": 40.0,
+            "movement_speed": 0.25,
+            "attack_damage": 6.0,
+            "goals": [
+                {"priority": 0, "kind": "melee_attack", "range": 16.0, "speed_multiplier": 1.2},
+                {"priority": 1, "kind": "wander", "range": 16.0, "speed_multiplier": 0.8}
+            ]
+        });
+        host.process(GuestCommand::Register {
+            kind: RegistryKind::EntityType,
+            id: "example:brute".into(),
+            definition: definition.clone(),
+        }).unwrap();
+        let mut invalid = definition;
+        invalid["width"] = serde_json::json!(-4.0);
+        assert!(matches!(host.process(GuestCommand::Register {
+            kind: RegistryKind::EntityType,
+            id: "example:broken".into(),
+            definition: invalid,
+        }), Err(BridgeError::InvalidCommand(_))));
+    }
+
+    #[test]
     fn dispatches_only_subscribed_events_with_bounded_queues() {
         let mut host = BridgeHost::new("example").unwrap();
         host.start().unwrap();
