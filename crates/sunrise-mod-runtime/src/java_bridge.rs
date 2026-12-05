@@ -157,6 +157,18 @@ impl BridgeHost {
                 if namespace != self.mod_id {
                     return Err(BridgeError::ForeignNamespace { expected: self.mod_id.clone(), found: namespace });
                 }
+                if kind == RegistryKind::EntityType {
+                    let entity: crate::entity_ai::CustomEntityDefinition =
+                        serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid custom entity definition: {error}")))?;
+                    entity.validate(&self.mod_id)
+                        .map_err(BridgeError::InvalidCommand)?;
+                    if entity.id != id {
+                        return Err(BridgeError::InvalidCommand(
+                            "custom entity definition id does not match its registry id".to_owned(),
+                        ));
+                    }
+                }
                 let key = (kind, id.clone());
                 if self.registrations.contains_key(&key) {
                     return Err(BridgeError::DuplicateRegistration { kind, id });
