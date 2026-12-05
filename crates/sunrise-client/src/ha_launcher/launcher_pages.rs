@@ -1639,7 +1639,9 @@ impl Launcher {
                 );
             }
 
-            let bundled: Vec<_> = if page == Page::Mods {
+            let bundled: Vec<_> = if page == Page::Mods
+                && self.catalog.config.mod_source == crate::ha_launcher::shader_catalog::Origin::Sunrise
+            {
                 let query = self.catalog.query.to_lowercase();
                 crate::ha_launcher::client::mod_list::ANDROID_BUNDLED
                     .into_iter()
