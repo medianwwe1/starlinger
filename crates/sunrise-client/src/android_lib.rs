@@ -149,7 +149,17 @@ fn start_java_mod_runtime() {
     }
 
     let metadata: Vec<_> = artifacts.iter().map(|artifact| artifact.metadata.clone()).collect();
-    let resolution = sunrise_mod_package::fabric::resolve_required(&metadata);
+    let platform_versions = [
+        ("minecraft", "26.3"),
+        ("java", "25"),
+        ("fabricloader", "0.20.1"),
+        ("fabric-api", "0.169.0+26.3"),
+        ("fabric-api-base", "2.1.1"),
+    ]
+    .into_iter()
+    .map(|(id, version)| (id.to_owned(), version.to_owned()))
+    .collect();
+    let resolution = sunrise_mod_package::fabric::resolve_with_platform(&metadata, &platform_versions);
     if let Some(issue) = resolution.missing_required.first() {
         log::warn!(
             "Fabric dependencies: {} requires missing dependency {} ({})",
@@ -158,6 +168,25 @@ fn start_java_mod_runtime() {
             issue.requirement
         );
         return;
+    }
+    if let Some(issue) = resolution.incompatible_required.first() {
+        log::warn!(
+            "Fabric dependencies: {} requires {} {}, but platform provides {}",
+            issue.owner,
+            issue.dependency,
+            issue.requirement,
+            issue.installed
+        );
+        return;
+    }
+    for issue in &resolution.incompatible_optional {
+        log::info!(
+            "Fabric dependencies: optional platform dependency {} for {} requires {}, platform provides {}",
+            issue.dependency,
+            issue.owner,
+            issue.requirement,
+            issue.installed
+        );
     }
     if let Some(issue) = resolution.conflicts.first() {
         log::warn!(

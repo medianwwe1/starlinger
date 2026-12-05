@@ -60,6 +60,9 @@ jobs:
       - name: Build Median's Edge for Android ARM64
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
 
+      - name: Test real Fabric Loader, Mixin, Access Widener and Fabric API base
+        run: python3 packaging/android/test_fabric_runtime.py
+
       - name: Validate APK package before publishing
         shell: bash
         run: |

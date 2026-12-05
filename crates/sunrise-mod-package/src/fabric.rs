@@ -240,7 +240,7 @@ pub struct VersionMismatch {
     pub platform: bool,
 }
 
-const PLATFORM_DEPENDENCIES: [&str; 3] = ["minecraft", "java", "fabricloader"];
+const PLATFORM_DEPENDENCIES: [&str; 5] = ["minecraft", "java", "fabricloader", "fabric-api", "fabric-api-base"];
 
 /// Resolves the required-mod graph from already-inspected metadata, without loading bytecode.
 pub fn resolve_required(mods: &[Metadata]) -> Resolution {
@@ -248,7 +248,7 @@ pub fn resolve_required(mods: &[Metadata]) -> Resolution {
 }
 
 /// Resolves dependencies and evaluates Fabric version requirements against installed mod versions
-/// and any supplied platform versions (keys: minecraft, java, fabricloader).
+/// and any supplied platform versions (keys: minecraft, java, fabricloader, fabric-api, fabric-api-base).
 pub fn resolve_with_platform(
     mods: &[Metadata],
     platform_versions: &BTreeMap<String, String>,
