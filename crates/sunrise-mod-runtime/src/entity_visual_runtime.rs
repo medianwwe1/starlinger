@@ -185,7 +185,7 @@ fn interpolate_pose(a: AnimationKeyframe, b: AnimationKeyframe, t: f32) -> BoneP
 pub struct CustomParticleDefinition {
     pub id: String,
     #[serde(default = "default_particle_lifetime")]
-    pub lifetime_ticks: u16,
+    pub lifetime_ticks: u32,
     #[serde(default)]
     pub gravity: f32,
     #[serde(default = "default_particle_speed")]
@@ -195,7 +195,7 @@ pub struct CustomParticleDefinition {
     #[serde(default)]
     pub collision: bool,
 }
-fn default_particle_lifetime() -> u16 { 20 }
+fn default_particle_lifetime() -> u32 { 20 }
 fn default_particle_speed() -> f32 { 1.0 }
 impl CustomParticleDefinition {
     pub fn validate(&self, namespace: &str) -> Result<(), String> {
