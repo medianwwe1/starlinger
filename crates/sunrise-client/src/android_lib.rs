@@ -160,13 +160,14 @@ fn start_java_mod_runtime() {
     .map(|(id, version)| (id.to_owned(), version.to_owned()))
     .collect();
     let resolution = sunrise_mod_package::fabric::resolve_with_platform(&metadata, &platform_versions);
-    for issue in &resolution.missing_required {
-        log::warn!(
-            "Fabric dependency preflight: {} requires {} ({}); nested JAR dependencies will be checked by Fabric Loader",
+    if let Some(issue) = resolution.missing_required.first() {
+        log::error!(
+            "Fabric dependency preflight failed: {} requires {} ({}); install the missing dependency before launching this profile",
             issue.owner,
             issue.dependency,
             issue.requirement
         );
+        return;
     }
     if let Some(issue) = resolution.incompatible_required.first() {
         log::warn!(
