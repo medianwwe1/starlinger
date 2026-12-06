@@ -10,6 +10,8 @@ pub mod engine_channels;
 pub mod java_bridge;
 /// Validated custom mob definitions and deterministic, engine-neutral AI goal evaluation.
 pub mod entity_ai;
+/// Validated custom entity geometry, skeletal animation, particles and sound event definitions.
+pub mod entity_visual_runtime;
 /// In-process OpenJDK host and real Java bytecode execution probe (Android and Linux).
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub mod java_runtime;
