@@ -200,7 +200,11 @@ impl BridgeHost {
                             .ok_or_else(|| BridgeError::InvalidCommand(format!("visual profile references unregistered model {}", value.model)))?;
                         let model: crate::entity_visual_runtime::CustomEntityModel = serde_json::from_value(model_value.clone())
                             .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
-                        let animations = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Animation).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
+                        let animations = self.registrations.iter().filter_map(|((kind, id), value)| {
+                            if *kind != RegistryKind::Animation { return None; }
+                            serde_json::from_value::<crate::entity_visual_runtime::CustomEntityAnimation>(value.clone())
+                                .ok().map(|animation| (id.clone(), animation.model))
+                        }).collect::<BTreeMap<_, _>>();
                         let particles = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Particle).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
                         let sounds = self.registrations.keys().filter(|(kind, _)| matches!(*kind, RegistryKind::Sound | RegistryKind::SoundEvent)).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
                         value.validate(&self.mod_id, &model, &animations, &particles, &sounds).map_err(BridgeError::InvalidCommand)?;

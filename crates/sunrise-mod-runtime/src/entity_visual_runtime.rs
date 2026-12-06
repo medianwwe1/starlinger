@@ -267,13 +267,13 @@ pub struct EntityVisualProfile {
     pub bindings: Vec<EntityVisualBinding>,
 }
 impl EntityVisualProfile {
-    pub fn validate(&self, namespace: &str, model: &CustomEntityModel, animations: &BTreeSet<String>,
+    pub fn validate(&self, namespace: &str, model: &CustomEntityModel, animations: &BTreeMap<String, String>,
         particles: &BTreeSet<String>, sounds: &BTreeSet<String>) -> Result<(), String> {
         if !valid_id(&self.id, namespace) || !valid_id(&self.entity, namespace) || self.model != model.id {
             return Err("visual profile id, entity or model reference is invalid".into());
         }
         for (state, animation) in &self.animations {
-            if state.is_empty() || !animations.contains(animation.as_str()) {
+            if state.is_empty() || animations.get(animation).is_none_or(|model_id| model_id != &self.model) {
                 return Err(format!("visual profile references missing animation {animation}"));
             }
         }
@@ -358,7 +358,7 @@ mod tests {
                 EntityVisualEffect::Sound { id: sound.id.clone() },
             ]}],
         };
-        profile.validate("example", &m, &BTreeSet::from([animation.id]), &BTreeSet::from([particle.id]), &BTreeSet::from([sound.id])).unwrap();
+        profile.validate("example", &m, &BTreeMap::from([(animation.id.clone(), animation.model.clone())]), &BTreeSet::from([particle.id]), &BTreeSet::from([sound.id])).unwrap();
         assert_eq!(profile.effects_for(EntityVisualEvent::Hurt).len(), 2);
     }
 }
