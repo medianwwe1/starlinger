@@ -202,7 +202,7 @@ impl BridgeHost {
                             .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
                         let animations = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Animation).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
                         let particles = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Particle).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
-                        let sounds = self.registrations.keys().filter(|(kind, _)| matches!(kind, RegistryKind::Sound | RegistryKind::SoundEvent)).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
+                        let sounds = self.registrations.keys().filter(|(kind, _)| matches!(*kind, RegistryKind::Sound | RegistryKind::SoundEvent)).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
                         value.validate(&self.mod_id, &model, &animations, &particles, &sounds).map_err(BridgeError::InvalidCommand)?;
                         value.id
                     }
@@ -464,6 +464,47 @@ mod tests {
     }
 
     #[test]
+    fn validates_entity_model_animation_particle_sound_and_visual_profile() {
+        let mut host = BridgeHost::new("example").unwrap();
+        host.start().unwrap();
+        let entity = serde_json::json!({
+            "id":"example:brute","width":0.9,"height":2.2,"max_health":40.0,
+            "movement_speed":0.25,"attack_damage":6.0,"goals":[]
+        });
+        host.process(GuestCommand::Register { kind: RegistryKind::EntityType, id:"example:brute".into(), definition:entity }).unwrap();
+        let model = serde_json::json!({
+            "id":"example:brute_model","texture":"example:textures/entity/brute",
+            "texture_width":64,"texture_height":64,
+            "bones":[
+                {"name":"root","pivot":[0.0,0.0,0.0],"cuboids":[{"origin":[-4.0,0.0,-2.0],"size":[8.0,12.0,4.0],"uv":[0,0]}]},
+                {"name":"head","parent":"root","pivot":[0.0,12.0,0.0],"cuboids":[{"origin":[-4.0,0.0,-4.0],"size":[8.0,8.0,8.0],"uv":[0,16]}]}
+            ]
+        });
+        host.process(GuestCommand::Register { kind: RegistryKind::Model, id:"example:brute_model".into(), definition:model }).unwrap();
+        let animation = serde_json::json!({
+            "id":"example:walk","model":"example:brute_model","duration_ticks":10.0,"looping":true,
+            "tracks":[{"bone":"head","keyframes":[{"time":0.0},{"time":10.0,"rotation":[0.0,30.0,0.0]}]}]
+        });
+        host.process(GuestCommand::Register { kind: RegistryKind::Animation, id:"example:walk".into(), definition:animation }).unwrap();
+        let particle = serde_json::json!({"id":"example:spark","lifetime_ticks":24,"gravity":0.1,"max_speed":2.0,"color":16755251});
+        host.process(GuestCommand::Register { kind: RegistryKind::Particle, id:"example:spark".into(), definition:particle }).unwrap();
+        let sound = serde_json::json!({"id":"example:roar","asset":"example:entity/roar","category":"hostile","volume":1.0,"pitch":0.9,"distance":32.0});
+        host.process(GuestCommand::Register { kind: RegistryKind::Sound, id:"example:roar".into(), definition:sound }).unwrap();
+        let profile = serde_json::json!({
+            "id":"example:brute_visual","entity":"example:brute","model":"example:brute_model",
+            "animations":{"walk":"example:walk"},
+            "bindings":[{"event":"hurt","effects":[{"kind":"particle","id":"example:spark","count":4},{"kind":"sound","id":"example:roar"}]}]
+        });
+        host.process(GuestCommand::Register { kind: RegistryKind::EntityVisualProfile, id:"example:brute_visual".into(), definition:profile }).unwrap();
+        assert_eq!(host.registrations().count(), 6);
+        let bad_profile = serde_json::json!({
+            "id":"example:bad_visual","entity":"example:brute","model":"example:brute_model",
+            "animations":{},"bindings":[{"event":"death","effects":[{"kind":"particle","id":"example:missing","count":1}]}]
+        });
+        assert!(matches!(host.process(GuestCommand::Register { kind: RegistryKind::EntityVisualProfile, id:"example:bad_visual".into(), definition:bad_profile }), Err(BridgeError::InvalidCommand(_))));
+    }
+
+    #[test]
     fn dispatches_only_subscribed_events_with_bounded_queues() {
         let mut host = BridgeHost::new("example").unwrap();
         host.start().unwrap();
@@ -568,6 +609,50 @@ pub fn item_definition(
     host.definition(RegistryKind::Item, item_id).map(|value| {
         serde_json::from_value(value.clone()).map_err(|error| BridgeError::InvalidCommand(error.to_string()))
     }).transpose()
+}
+
+/// Retrieve a validated custom entity model for the client model-baking adapter.
+pub fn entity_model_definition(mod_id: &str, model_id: &str) -> Result<Option<crate::entity_visual_runtime::CustomEntityModel>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::Model, model_id).map(|value| serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+/// Retrieve a validated animation track set for a registered entity model.
+pub fn entity_animation_definition(mod_id: &str, animation_id: &str) -> Result<Option<crate::entity_visual_runtime::CustomEntityAnimation>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::Animation, animation_id).map(|value| serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+/// Retrieve a validated particle type for the client particle-provider adapter.
+pub fn entity_particle_definition(mod_id: &str, particle_id: &str) -> Result<Option<crate::entity_visual_runtime::CustomParticleDefinition>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::Particle, particle_id).map(|value| serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+/// Retrieve a validated sound event for the client audio adapter.
+pub fn entity_sound_definition(mod_id: &str, sound_id: &str) -> Result<Option<crate::entity_visual_runtime::CustomSoundDefinition>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::Sound, sound_id).or_else(|| host.definition(RegistryKind::SoundEvent, sound_id))
+        .map(|value| serde_json::from_value(value.clone()).map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+/// Resolve particle and sound effects configured for one entity lifecycle event.
+pub fn entity_visual_effects(
+    mod_id: &str, profile_id: &str, event: crate::entity_visual_runtime::EntityVisualEvent,
+) -> Result<Option<Vec<crate::entity_visual_runtime::EntityVisualEffect>>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    let Some(value) = host.definition(RegistryKind::EntityVisualProfile, profile_id) else { return Ok(None); };
+    let profile: crate::entity_visual_runtime::EntityVisualProfile = serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    Ok(Some(profile.effects_for(event)))
 }
 
 /// End a Java mod's bridge session and discard its transient events.
