@@ -34,7 +34,7 @@ jobs:
   # The Rust cache of each job is saved by the pushes to android, starling and sync-horizon-7 (pull requests read the
   # one of the branch they go to): before sync-horizon-7 saved one, its pull requests built their dependencies anew.
   lint:
-    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "linux", "playsunrise-ci"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
@@ -103,7 +103,7 @@ jobs:
           # The server build (released as sunrise-engine): the game without sound or controllers.
           cargo +stable clippy -p sunrise-client -p sunrise-game -p sunrise-mod-host --all-targets --no-default-features -- -D warnings
   verify:
-    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "linux", "playsunrise-ci"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # Since sync 7 a full run took 43-47 minutes on GitHub's runners, so 45 cancelled half of them.
     timeout-minutes: 75
     steps:
