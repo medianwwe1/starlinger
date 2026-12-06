@@ -130,7 +130,37 @@ fn start_java_mod_runtime() {
             return;
         }
     };
-    log::info!("Java runtime: resolving Fabric mods from {}", profile.display());
+    let game_version = match std::fs::read_to_string(profile.join(sunrise_mod_package::mrpack::MANIFEST)) {
+        Ok(text) => {
+            let manifest = match sunrise_mod_package::mrpack::Manifest::parse(&text) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    log::error!("Java runtime: invalid selected modpack manifest: {error}");
+                    return;
+                }
+            };
+            match manifest.dependencies.get("minecraft") {
+                Some(version) => version.clone(),
+                None => {
+                    log::error!("Java runtime: selected modpack does not declare a Minecraft version");
+                    return;
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && profile == game_directory => "26.3".to_owned(),
+        Err(error) => {
+            log::error!("Java runtime: cannot read selected modpack manifest: {error}");
+            return;
+        }
+    };
+    if !matches!(game_version.as_str(), "26.3" | "1.21.1" | "1.20.1") {
+        log::error!("Java runtime: Minecraft {game_version} has no Fabric compatibility profile");
+        return;
+    }
+    log::info!(
+        "Java runtime: resolving Fabric mods for Minecraft {game_version} from {}",
+        profile.display()
+    );
     let artifacts = match sunrise_mod_package::java_classpath::discover_mod_artifacts(&profile) {
         Ok(artifacts) => artifacts,
         Err(error) => {
@@ -184,7 +214,7 @@ fn start_java_mod_runtime() {
 
     let metadata: Vec<_> = artifacts.iter().map(|artifact| artifact.metadata.clone()).collect();
     let platform_versions = [
-        ("minecraft", "26.3"),
+        ("minecraft", game_version.as_str()),
         ("java", "25"),
         ("fabricloader", "0.20.1"),
     ]
@@ -311,16 +341,14 @@ fn start_java_mod_runtime() {
         "schema_version": 1,
         "runtime": "android-openjdk",
         "java_version": "25",
-        "game_version": "26.3",
+        "game_version": game_version,
         "fabric_loader_version": "0.20.1",
         "game_provider": "io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider",
         "mapping_namespace": "named",
         "transformers": ["mixin", "class_tweaker_access_widener"],
         "fabric_api": {
-            "version": "0.169.0+26.3",
-            "base_version": "2.1.1",
             "modules": ["fabric-api-base", "fabric-lifecycle-events-v1"],
-            "support": "base_events_and_client_tick"
+            "support": "base_events_and_client_tick_only"
         },
         "loader_state": "fabric_loader_0.20.1_initializing",
         "mod_order": resolution.order,
@@ -349,6 +377,7 @@ fn start_java_mod_runtime() {
         &classpath,
         &profile,
         &provider_jar,
+        &game_version,
     ) {
         Ok(value) => {
             log::info!(

@@ -27,8 +27,19 @@ import net.fabricmc.loader.impl.util.Arguments;
 import net.fabricmc.loader.impl.util.SystemProperties;
 
 public final class MedianFabricGameProvider implements GameProvider {
-    private static final String GAME_VERSION = "26.3";
+    private static final String GAME_VERSION = resolveGameVersion();
+
+    private static String resolveGameVersion() {
+        String configured = System.getProperty("median.fabric.gameVersion", "26.3").trim();
+        if (!configured.equals("26.3") && !configured.equals("1.21.1") && !configured.equals("1.20.1")) {
+            throw new IllegalArgumentException(
+                    "Unsupported Median's Edge Fabric game profile " + configured
+                            + "; supported profile targets are 26.3, 1.21.1 and 1.20.1");
+        }
+        return configured;
+    }
     private static volatile ClassLoader fabricClassLoader;
+    private static volatile boolean modsInitialized;
     private Path gameDirectory;
     private Path providerJar;
     private Arguments arguments = new Arguments();
@@ -220,8 +231,17 @@ public final class MedianFabricGameProvider implements GameProvider {
     public void launch(ClassLoader loader) {
         fabricClassLoader = loader;
         Thread.currentThread().setContextClassLoader(loader);
+        FabricLoaderImpl.INSTANCE.prepareModInit(gameDirectory, null);
+        System.out.println("Median's Edge Fabric Loader prepared; mod entrypoints are deferred until the Rust game engine is ready.");
+    }
+
+    public static synchronized void initializeMods() {
+        if (modsInitialized) return;
+        if (fabricClassLoader == null) {
+            throw new IllegalStateException("Fabric Loader has not prepared its mod classloader");
+        }
+        Thread.currentThread().setContextClassLoader(fabricClassLoader);
         FabricLoaderImpl fabric = FabricLoaderImpl.INSTANCE;
-        fabric.prepareModInit(gameDirectory, null);
         fabric.invokeEntrypoints("main", ModInitializer.class, ModInitializer::onInitialize);
         fabric.invokeEntrypoints("client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
         StringBuilder loaded = new StringBuilder();
@@ -229,6 +249,7 @@ public final class MedianFabricGameProvider implements GameProvider {
             if (loaded.length() > 0) loaded.append(", ");
             loaded.append(mod.getMetadata().getId());
         }
+        modsInitialized = true;
         System.out.println("Median's Edge Fabric Loader initialized " + fabric.getAllMods().size()
                 + " mod(s): " + loaded);
         System.out.println("Median's Edge Fabric API compatibility: base event API enabled; game-dependent modules remain unavailable until their Rust bridges exist.");

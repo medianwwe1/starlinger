@@ -32,8 +32,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+      - name: Install pinned Rust toolchain
+        run: bash tools/ci/rustup_install.sh --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dimension-checks
@@ -47,11 +47,11 @@ jobs:
           fi
           free -h
       - name: Test native dimension registration
-        run: RUST_TEST_THREADS=2 cargo +stable test -p sunrise-client --lib native_dimensions
+        run: RUST_TEST_THREADS=2 cargo test -p sunrise-client --lib native_dimensions
       - name: Compile the native dimension game fixture
-        run: cargo +stable check -p sunrise-mod-dimension-game
+        run: cargo check -p sunrise-mod-dimension-game
       - name: Test native chunk generator adapter
-        run: RUST_TEST_THREADS=2 cargo +stable test -p sunrise-client --lib native_chunk_generator
+        run: RUST_TEST_THREADS=2 cargo test -p sunrise-client --lib native_chunk_generator
   dimensions-e2e:
     name: Real-game dimension and world lifecycle E2E
     if: github.event_name == 'workflow_dispatch'
@@ -72,6 +72,10 @@ jobs:
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal
           fi
           bash tools/ci/rustup_install.sh --profile minimal
+      - name: Cap build parallelism for the Dyna runner
+        run: python3 tools/ci/cargo_jobs.py --job-mib 3072 --cap
+      - name: Restore and snapshot persistent Cargo sources
+        run: python3 tools/ci/source_mtimes.py "$CARGO_TARGET_DIR/ci-source-mtimes.json"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "target" / "android" / "fabric-runtime"
+GAME_VERSION = os.environ.get("MEDIAN_FABRIC_GAME_VERSION", "26.3")
 JARS = [
     "fabric-loader.jar",
     "median-edge-fabric-provider.jar",
@@ -38,14 +39,17 @@ def main():
         root = Path(temporary)
         source = root / "src"
         classes = root / "classes"
+        launcher_classes = root / "launcher-classes"
         game = root / "game"
-        mods = game / "java-mods"
-        for folder in (source / "test/mod", source / "test/mixin", classes, mods):
+        profile = game / "java-modpacks" / "smoke-profile"
+        mods = profile / "mods"
+        for folder in (source / "test/mod", source / "test/mixin", classes, launcher_classes, mods):
             folder.mkdir(parents=True, exist_ok=True)
 
         (source / "test/mod/LoaderSmokeMod.java").write_text(
             """package test.mod;
 import java.lang.reflect.Modifier;
+import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.Event;
@@ -61,6 +65,9 @@ public final class LoaderSmokeMod implements ModInitializer {
     public interface UntilListener { String call(); }
     public interface ChainListener { int apply(int value, int increment); }
     public void onInitialize() {
+        if (!System.getProperty("median.fabric.gameVersion").equals(
+                new MedianFabricGameProvider().getRawGameVersion()))
+            throw new AssertionError("Fabric GameProvider did not expose the selected Minecraft profile version");
         if (!JavaModBridge.class.getName().equals("io.github.juanluci.starling.JavaModBridge"))
             throw new AssertionError("Java-to-Rust bridge class is missing from the embedded runtime");
         try {
@@ -70,6 +77,9 @@ public final class LoaderSmokeMod implements ModInitializer {
             throw new AssertionError("Java-to-Rust JNI bridge methods are missing", error);
         }
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
+        if (!Paths.get(System.getProperty("fabric.modsFolder")).equals(
+                Paths.get(System.getProperty("median.fabric.gameDir")).resolve("mods")))
+            throw new AssertionError("Fabric Loader did not use the selected profile's isolated mods folder");
         try {
             if (!Modifier.isPublic(FabricApiTestTarget.class.getDeclaredMethod("hidden").getModifiers()))
                 throw new AssertionError("Access Widener was not applied");
@@ -138,6 +148,7 @@ public final class LoaderSmokeMod implements ModInitializer {
         if (order.size() != 2 || !order.contains("early") || !order.contains("default"))
             throw new AssertionError("Fabric event phase cycle handling broke dispatch");
 
+        System.setProperty("median.fabric.smoke.initialized", "yes");
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }
 }
@@ -161,6 +172,22 @@ public abstract class TargetMixin {
 """,
             encoding="utf-8",
         )
+        (source / "RuntimeSmokeLauncher.java").write_text(
+            """import net.fabricmc.loader.impl.launch.knot.KnotClient;
+import io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider;
+public final class RuntimeSmokeLauncher {
+    public static void main(String[] args) {
+        KnotClient.main(args);
+        if (System.getProperty("median.fabric.smoke.initialized") != null)
+            throw new AssertionError("Fabric entrypoints ran before the Rust engine-ready signal");
+        MedianFabricGameProvider.initializeMods();
+        if (!"yes".equals(System.getProperty("median.fabric.smoke.initialized")))
+            throw new AssertionError("Fabric entrypoints did not run after the engine-ready signal");
+    }
+}
+""",
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 str(javac), "--release", "8", "-encoding", "UTF-8",
@@ -170,6 +197,15 @@ public abstract class TargetMixin {
             ],
             check=True,
         )
+        subprocess.run(
+            [
+                str(javac), "--release", "8", "-encoding", "UTF-8",
+                "-classpath", classpath, "-d", str(launcher_classes),
+                str(source / "RuntimeSmokeLauncher.java"),
+            ],
+            check=True,
+        )
+        launch_classpath = os.pathsep.join([str(launcher_classes), classpath])
 
         metadata = {
             "schemaVersion": 1,
@@ -180,7 +216,7 @@ public abstract class TargetMixin {
             "mixins": ["median-fabric-smoke.mixins.json"],
             "accessWidener": "median-fabric-smoke.accesswidener",
             "depends": {
-                "minecraft": "26.3",
+                "minecraft": GAME_VERSION,
                 "fabricloader": ">=0.20.1",
             },
         }
@@ -188,7 +224,7 @@ public abstract class TargetMixin {
             "required": True,
             "minVersion": "0.8.7",
             "package": "test.mixin",
-            "compatibilityLevel": "JAVA_25",
+            "compatibilityLevel": "JAVA_17" if GAME_VERSION == "1.20.1" else "JAVA_21" if GAME_VERSION == "1.21.1" else "JAVA_25",
             "mixins": ["TargetMixin"],
             "injectors": {"defaultRequire": 1},
         }
@@ -205,17 +241,17 @@ public abstract class TargetMixin {
 
         command = [
             str(java),
-            f"-Dmedian.fabric.gameDir={game}",
+            f"-Dmedian.fabric.gameDir={profile}",
             f"-Dmedian.fabric.providerJar={RUNTIME / 'median-edge-fabric-provider.jar'}",
-            "-Dmedian.fabric.gameVersion=26.3",
+            f"-Dmedian.fabric.gameVersion={GAME_VERSION}",
             "-Dfabric.skipMcProvider=true",
             "-Dfabric.gameMappingNamespace=named",
             "-Dfabric.runtimeMappingNamespace=named",
             "-Dfabric.defaultModDistributionNamespace=named",
             "-Dfabric.side=client",
             "-cp",
-            classpath,
-            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            launch_classpath,
+            "RuntimeSmokeLauncher",
         ]
         result = subprocess.run(command, text=True, capture_output=True, timeout=90)
         output = result.stdout + "\n" + result.stderr
@@ -224,7 +260,7 @@ public abstract class TargetMixin {
             raise SystemExit(
                 f"Fabric Loader smoke test failed with exit code {result.returncode}"
             )
-        print("Fabric Loader, GameProvider, Mixin, Access Widener and Fabric API base event smoke test passed")
+        print(f"Fabric Loader, GameProvider ({GAME_VERSION}), Mixin, Access Widener and Fabric API base event smoke test passed")
 
 
 if __name__ == "__main__":

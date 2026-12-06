@@ -31,6 +31,24 @@ ORIGINAL_JDK_TOOLS = {
     "tools/refactors/api-pr3/JsonNbtOracle.java",
 }
 # The Android app's own classes (packaging/android/build_apk.py), Sunrise's code like the above.
+# First-party, deliberately small Java compatibility facade sources compiled into the
+# embedded Fabric runtime. These are not recovered Minecraft implementation sources or
+# profiling artifacts; keep this allowlist exact so arbitrary .java files remain refused.
+FABRIC_RUNTIME_JAVA = {
+    "packaging/android/fabric-java/io/github/juanluci/starling/JavaModBridge.java",
+    "packaging/android/fabric-java/io/github/medianwwe1/mediansedge/fabric/FabricApiTestTarget.java",
+    "packaging/android/fabric-java/io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/api/event/AutoInvokingEvent.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/api/event/Event.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/api/event/EventFactory.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/api/util/BooleanFunction.java",
+    "packaging/android/fabric-java/net/fabricmc/fabric/impl/base/event/ArrayBackedEvent.java",
+    "packaging/android/fabric-java/net/minecraft/client/Minecraft.java",
+    "packaging/android/fabric-java/net/minecraft/client/multiplayer/ClientLevel.java",
+    "packaging/android/fabric-java/net/minecraft/resources/Identifier.java",
+    "packaging/android/java/io/github/juanluci/starling/JavaModBridge.java",
+}
 ORIGINAL_ANDROID = {
     "packaging/android/java/io/github/juanluci/starling/StarlingActivity.java",
     "packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java",
@@ -98,7 +116,7 @@ def commercial(path):
 def prohibited(path):
     parsed = PurePosixPath(path)
     # Original JDK-only tools are an exact allowlist; recovered game Java stays private.
-    if path in ORIGINAL_JDK_TOOLS or path in ORIGINAL_ANDROID:
+    if path in ORIGINAL_JDK_TOOLS or path in ORIGINAL_ANDROID or path in FABRIC_RUNTIME_JAVA:
         return False
     # Original Sunrise mod sources may also be tracked.
     # History keeps the paths from before the Sunrise rename (mods/horizon, dev.horizonlab).
