@@ -7897,11 +7897,13 @@ impl Game<'_> {
     }
     fn tick_body(&mut self) -> Result<()> {
         #[cfg(target_os = "android")]
-        if let Err(error) = sunrise_mod_runtime::java_runtime::initialize_fabric_mods() {
-            log::error!("Fabric mod entrypoint initialization failed: {error}");
-        }
-        #[cfg(target_os = "android")]
         let client_tick = !self.is_logical_server();
+        #[cfg(target_os = "android")]
+        if client_tick {
+            if let Err(error) = sunrise_mod_runtime::java_runtime::initialize_fabric_mods() {
+                log::error!("Fabric mod entrypoint initialization failed: {error}");
+            }
+        }
         #[cfg(target_os = "android")]
         let client_paused = !self.clock.world_runs();
         #[cfg(target_os = "android")]
