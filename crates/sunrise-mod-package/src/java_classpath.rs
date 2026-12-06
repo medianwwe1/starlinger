@@ -79,20 +79,21 @@ fn profile_path(root: &Path, path: &Path) -> Result<String, PlanError> {
 /// Read installed Java mods, validating each JAR against its saved metadata record.
 pub fn discover_mod_artifacts(profile_root: &Path) -> Result<Vec<ModArtifact>, PlanError> {
     let directory = profile_root.join("java-mods");
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(PlanError::MissingArtifact(format!("{}: {error}", directory.display()))),
-    };
     let mut sidecars = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| PlanError::MissingArtifact(e.to_string()))?;
-        let path = entry.path();
-        let kind = fs::symlink_metadata(&path).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", path.display())))?.file_type();
-        if !kind.is_file() || kind.is_symlink() { continue; }
-        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".fabric.json")) {
-            sidecars.push(path);
+    match fs::read_dir(&directory) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|e| PlanError::MissingArtifact(e.to_string()))?;
+                let path = entry.path();
+                let kind = fs::symlink_metadata(&path).map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", path.display())))?.file_type();
+                if !kind.is_file() || kind.is_symlink() { continue; }
+                if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".fabric.json")) {
+                    sidecars.push(path);
+                }
+            }
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(PlanError::MissingArtifact(format!("{}: {error}", directory.display()))),
     }
     sidecars.sort();
     let mut artifacts = Vec::new();
@@ -133,7 +134,7 @@ pub fn discover_mod_artifacts(profile_root: &Path) -> Result<Vec<ModArtifact>, P
                     .file_type();
                 if kind.is_file()
                     && !kind.is_symlink()
-                    && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+                    && path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
                 {
                     jars.push(path);
                 }
