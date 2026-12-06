@@ -445,8 +445,8 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Convert a Fabric jar's portable assets/data into a native content package.
 
-/// One installed Modrinth Java-mod profile. Profiles are stored separately from the active
-/// Rust game directory and are not launchable until a Java/Fabric runtime is available.
+/// One installed Modrinth Java-mod profile. The selected profile is loaded by the embedded
+/// Fabric runtime on the next game launch; its configs and overrides stay isolated here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModpackProfile {
     pub id: String,
@@ -518,11 +518,16 @@ pub fn remove_modpack_profile(game_dir: &Path, id: &str) -> io::Result<()> {
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "profile path is not a real directory"));
     }
+    if fs::read_to_string(game_dir.join("active-java-modpack.txt"))
+        .is_ok_and(|active| active.trim() == id)
+    {
+        fs::remove_file(game_dir.join("active-java-modpack.txt"))?;
+    }
     fs::remove_dir_all(target)
 }
 
 /// Downloads a Modrinth pack into a separate Java-mod profile. The original manifest and all
-/// verified JARs stay intact; the profile is inert until a Java/Fabric runtime is available.
+/// verified JARs stay intact; the imported profile becomes active after its staged install commits.
 #[cfg(target_os = "android")]
 fn download_modpack_file(url: &str, filename: &str, expected_size: u64, sha512_expected: Option<&str>, sha1_expected: Option<&str>, folder: &Path) -> Result<(), String> {
     use sha2::Digest;
@@ -637,7 +642,7 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
         fs::write(
             staging.join("profile-status.txt"),
             format!(
-                "Imported from Modrinth. Required dependencies: {requirements}. Minecraft: {game_version}. Java mod execution and Fabric/Forge loader support are not available in this build; this profile is stored but cannot be launched yet.\n"
+                "Imported from Modrinth. Required dependencies: {requirements}. Minecraft: {game_version}. This profile is selected for the next launch through Median's Edge's embedded Fabric runtime.\n"
             ),
         ).map_err(|e| format!("could not write profile status: {e}"))?;
         Ok(())
@@ -675,10 +680,16 @@ fn install_mrpack(path: &Path, name: &str, places: &Places) -> Result<Installed,
     if had_profile {
         let _ = fs::remove_dir_all(&backup);
     }
+    let active_marker = places.game.join("active-java-modpack.txt");
+    let marker_part = places.game.join(".active-java-modpack.part");
+    fs::write(&marker_part, format!("{profile_id}\n"))
+        .map_err(|e| format!("modpack was imported but its active selection could not be written: {e}"))?;
+    fs::rename(&marker_part, &active_marker)
+        .map_err(|e| format!("modpack was imported but its active selection could not be committed: {e}"))?;
     Ok(Installed {
         kind: Kind::Modpack,
         message: format!(
-            "Modrinth pack \"{}\" imported into java-modpacks/{profile_id}. All mod downloads were checksum-verified. The profile is isolated but cannot launch until Java/Fabric execution is implemented.",
+            "Modrinth pack \"{}\" imported into java-modpacks/{profile_id} and selected for the next launch. All mod downloads were checksum-verified; its mods, configs, and overrides remain isolated.",
             pack.manifest.name
         ),
         path: Some(target),
@@ -792,7 +803,7 @@ fn install_fabric_jar(path: &Path, name: &str, places: &Places) -> Result<Instal
     Ok(Installed {
         kind: Kind::Mod,
         message: format!(
-            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s), {mixin_count} Mixin class(es), {access_rule_count} access-widener rule(s), and {nested_jar_count} nested library JAR(s) inspected/extracted.{dependency_note} Original JAR and fabric.json saved in java-mods; transformations are recorded, not applied, and Java execution is not enabled yet.",
+            "Java Fabric mod \"{}\" imported with {entrypoint_count} entrypoint(s), {mixin_count} Mixin class(es), {access_rule_count} access-widener rule(s), and {nested_jar_count} nested library JAR(s) inspected/extracted.{dependency_note} Original JAR and fabric.json saved in java-mods; the embedded Fabric runtime will load it on the next launch, subject to API compatibility.",
             metadata.id
         ),
         path: Some(destination),
