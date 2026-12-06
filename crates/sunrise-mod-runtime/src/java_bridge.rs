@@ -647,6 +647,32 @@ pub fn entity_sound_definition(mod_id: &str, sound_id: &str) -> Result<Option<cr
         .map(|value| serde_json::from_value(value.clone()).map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
 }
 
+/// Retrieve the validated model and animation bindings for one custom entity.
+pub fn entity_visual_profile_definition(
+    mod_id: &str, profile_id: &str,
+) -> Result<Option<crate::entity_visual_runtime::EntityVisualProfile>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    host.definition(RegistryKind::EntityVisualProfile, profile_id).map(|value| serde_json::from_value(value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))).transpose()
+}
+
+/// Sample the animation selected for an entity state into per-bone poses.
+pub fn sample_entity_animation(
+    mod_id: &str, profile_id: &str, state: &str, tick: f32,
+) -> Result<Option<BTreeMap<String, crate::entity_visual_runtime::BonePose>>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let host = hosts.get(mod_id).ok_or_else(|| BridgeError::HostNotFound(mod_id.to_owned()))?;
+    let Some(profile_value) = host.definition(RegistryKind::EntityVisualProfile, profile_id) else { return Ok(None); };
+    let profile: crate::entity_visual_runtime::EntityVisualProfile = serde_json::from_value(profile_value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    let Some(animation_id) = profile.animations.get(state) else { return Ok(None); };
+    let Some(animation_value) = host.definition(RegistryKind::Animation, animation_id) else { return Ok(None); };
+    let animation: crate::entity_visual_runtime::CustomEntityAnimation = serde_json::from_value(animation_value.clone())
+        .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+    Ok(Some(crate::entity_visual_runtime::evaluate_animation(&animation, tick)))
+}
+
 /// Resolve particle and sound effects configured for one entity lifecycle event.
 pub fn entity_visual_effects(
     mod_id: &str, profile_id: &str, event: crate::entity_visual_runtime::EntityVisualEvent,
