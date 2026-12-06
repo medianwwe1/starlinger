@@ -135,6 +135,58 @@ impl BridgeHost {
         self.registrations.get(&(kind, id.to_owned()))
     }
 
+    /// Reject a mod that becomes ready with world-generation references the game cannot resolve.
+    /// Registrations may arrive in any order, so this is checked at the readiness boundary.
+    fn validate_worldgen_dependencies(&self) -> Result<(), BridgeError> {
+        let require = |source: &str, kind: RegistryKind, target: &str| {
+            if self.registrations.contains_key(&(kind, target.to_owned())) {
+                Ok(())
+            } else {
+                Err(BridgeError::InvalidCommand(format!(
+                    "Java worldgen registration {source} references missing {kind:?} {target}"
+                )))
+            }
+        };
+
+        for ((kind, id), definition) in &self.registrations {
+            match kind {
+                RegistryKind::Dimension | RegistryKind::DimensionType => {
+                    let dimension: crate::worldgen_runtime::JavaDimensionDefinition =
+                        serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+                    require(id, RegistryKind::ChunkGenerator, &dimension.generator)?;
+                    match &dimension.biome_source {
+                        crate::worldgen_runtime::BiomeSourceDefinition::Fixed { biome } => {
+                            require(id, RegistryKind::Biome, biome)?;
+                        }
+                        crate::worldgen_runtime::BiomeSourceDefinition::Checkerboard { biomes, .. }
+                        | crate::worldgen_runtime::BiomeSourceDefinition::MultiNoise { biomes } => {
+                            for biome in biomes {
+                                require(id, RegistryKind::Biome, biome)?;
+                            }
+                        }
+                    }
+                }
+                RegistryKind::ChunkGenerator => {
+                    let generator: crate::worldgen_runtime::JavaChunkGeneratorDefinition =
+                        serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+                    require(id, RegistryKind::Block, &generator.surface_block)?;
+                    require(id, RegistryKind::Block, &generator.subsurface_block)?;
+                }
+                RegistryKind::WorldgenFeature => {
+                    let ore: crate::worldgen_runtime::JavaOreDefinition =
+                        serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+                    require(id, RegistryKind::Block, &ore.block)?;
+                    require(id, RegistryKind::Block, &ore.replaces)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn start(&mut self) -> Result<(), BridgeError> {
         if self.state != Lifecycle::Prepared {
             return Err(BridgeError::InvalidState { state: self.state, operation: "start" });
@@ -306,6 +358,7 @@ impl BridgeHost {
                 if self.state != Lifecycle::Started {
                     return Err(BridgeError::InvalidState { state: self.state, operation: "mark ready" });
                 }
+                self.validate_worldgen_dependencies()?;
                 self.state = Lifecycle::Ready;
             }
             GuestCommand::Fail { message: _ } => {
@@ -763,6 +816,46 @@ mod registry_tests {
 #[cfg(test)]
 mod java_worldgen_snapshot_tests {
     use super::*;
+
+    fn test_host() -> BridgeHost {
+        let mut host = BridgeHost::new("worldgen_test").unwrap();
+        host.start().unwrap();
+        host
+    }
+
+    #[test]
+    fn readiness_rejects_unresolved_worldgen_references() {
+        let mut host = test_host();
+        host.registrations.insert(
+            (RegistryKind::ChunkGenerator, "worldgen_test:terrain".into()),
+            serde_json::json!({
+                "id":"worldgen_test:terrain","kind":"flat","base_height":64,
+                "surface_block":"worldgen_test:stone","subsurface_block":"worldgen_test:deepslate"
+            }),
+        );
+        host.registrations.insert(
+            (RegistryKind::Dimension, "worldgen_test:pocket".into()),
+            serde_json::json!({
+                "id":"worldgen_test:pocket","min_y":0,"height":256,"logical_height":256,
+                "sea_level":64,"coordinate_scale":1.0,"has_skylight":true,"has_ceiling":false,
+                "ambient_light":0.0,
+                "biome_source":{"kind":"fixed","biome":"worldgen_test:missing_biome"},
+                "generator":"worldgen_test:terrain"
+            }),
+        );
+        assert!(matches!(
+            host.validate_worldgen_dependencies(),
+            Err(BridgeError::InvalidCommand(message)) if message.contains("missing Biome worldgen_test:missing_biome")
+        ));
+        host.registrations.insert(
+            (RegistryKind::Biome, "worldgen_test:missing_biome".into()),
+            serde_json::json!({"id":"worldgen_test:missing_biome"}),
+        );
+        assert!(matches!(
+            host.validate_worldgen_dependencies(),
+            Err(BridgeError::InvalidCommand(message)) if message.contains("missing Block worldgen_test:stone")
+        ));
+    }
 
     #[test]
     fn ready_java_worldgen_registrations_are_exported_as_owned_typed_data() {
