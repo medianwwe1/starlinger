@@ -132,7 +132,7 @@ impl Default for BonePose {
 
 impl CustomEntityAnimation {
     pub fn validate(&self, namespace: &str, model: &CustomEntityModel) -> Result<(), String> {
-        if !valid_id(&self.id, namespace) || !valid_id(&self.entity, namespace) || self.model != model.id { return Err("animation id or model reference is invalid".into()); }
+        if !valid_id(&self.id, namespace) || self.model != model.id { return Err("animation id or model reference is invalid".into()); }
         if !in_range(self.duration_ticks, 0.001, 1_000_000.0) || self.tracks.is_empty() || self.tracks.len() > model.bones.len() {
             return Err("animation duration or track count is invalid".into());
         }
@@ -269,8 +269,8 @@ pub struct EntityVisualProfile {
 impl EntityVisualProfile {
     pub fn validate(&self, namespace: &str, model: &CustomEntityModel, animations: &BTreeSet<String>,
         particles: &BTreeSet<String>, sounds: &BTreeSet<String>) -> Result<(), String> {
-        if !valid_id(&self.id, namespace) || self.model != model.id {
-            return Err("visual profile id or model reference is invalid".into());
+        if !valid_id(&self.id, namespace) || !valid_id(&self.entity, namespace) || self.model != model.id {
+            return Err("visual profile id, entity or model reference is invalid".into());
         }
         for (state, animation) in &self.animations {
             if state.is_empty() || !animations.contains(animation.as_str()) {
