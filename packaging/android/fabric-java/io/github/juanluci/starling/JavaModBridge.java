@@ -40,15 +40,20 @@ public final class JavaModBridge {
         command(modId, "{\"type\":\"fail\",\"message\":\"" + escape(message) + "\"}");
     }
 
+    public static void register(String modId, String kind, String id, String definitionJson) {
+        if (definitionJson == null || definitionJson.length() > 1_000_000)
+            throw new IllegalArgumentException("invalid Java registry definition");
+        command(modId, "{\"type\":\"register\",\"kind\":\"" + escape(kind)
+                + "\",\"id\":\"" + escape(id) + "\",\"definition\":" + definitionJson + "}");
+    }
+
     public static void subscribe(String modId, String event) {
         command(modId, "{\"type\":\"subscribe\",\"event\":\"" + escape(event) + "\"}");
     }
 
     public static void emit(String modId, String event, byte[] payload) {
-        StringBuilder encoded = new StringBuilder(payload.length * 2);
-        for (byte value : payload) encoded.append(String.format("%02x", value & 0xff));
-        command(modId, "{\"type\":\"emit_event\",\"event\":\"" + escape(event)
-                + "\",\"payload\":[");
+        if (payload == null || payload.length > 65536)
+            throw new IllegalArgumentException("Java bridge event payload exceeds 64 KiB");
         StringBuilder json = new StringBuilder("{\"type\":\"emit_event\",\"event\":\"")
                 .append(escape(event)).append("\",\"payload\":[");
         for (int i = 0; i < payload.length; i++) {
@@ -57,6 +62,11 @@ public final class JavaModBridge {
         }
         json.append("]}");
         command(modId, json.toString());
+    }
+
+    public static void log(String modId, String level, String message) {
+        command(modId, "{\"type\":\"log\",\"level\":\"" + escape(level)
+                + "\",\"message\":\"" + escape(message) + "\"}");
     }
 
     private static String escape(String value) {
