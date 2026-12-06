@@ -971,9 +971,11 @@ mod tests {
         assert_eq!(profiles[0].name, "Cozy Pack");
         assert_eq!(profiles[0].minecraft_version, "26.3");
         assert_eq!(profiles[0].dependencies.get("minecraft").map(String::as_str), Some("26.3"));
+        fs::write(dir.join("active-java-modpack.txt"), "cozy\\n").unwrap();
         assert!(remove_modpack_profile(&dir, "../cozy").is_err());
         remove_modpack_profile(&dir, "cozy").unwrap();
         assert!(!profile.exists());
+        assert!(!dir.join("active-java-modpack.txt").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
