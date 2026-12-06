@@ -187,9 +187,6 @@ fn start_java_mod_runtime() {
         ("minecraft", "26.3"),
         ("java", "25"),
         ("fabricloader", "0.20.1"),
-        ("fabric-api", "0.169.0+26.3"),
-        ("fabric-api-base", "2.1.1"),
-        ("fabric-lifecycle-events-v1", "0.169.0+26.3"),
     ]
     .into_iter()
     .map(|(id, version)| (id.to_owned(), version.to_owned()))
