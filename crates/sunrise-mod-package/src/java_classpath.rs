@@ -119,6 +119,41 @@ pub fn discover_mod_artifacts(profile_root: &Path) -> Result<Vec<ModArtifact>, P
             jar: profile_path(profile_root, &jar)?, nested_jars, metadata,
         });
     }
+    // Modrinth .mrpack profiles keep their original Fabric JARs in the standard `mods/` folder.
+    // They do not have the importer's sidecar records; read each JAR's own manifest instead.
+    let mod_directory = profile_root.join("mods");
+    match fs::read_dir(&mod_directory) {
+        Ok(entries) => {
+            let mut jars = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|e| PlanError::MissingArtifact(e.to_string()))?;
+                let path = entry.path();
+                let kind = fs::symlink_metadata(&path)
+                    .map_err(|e| PlanError::MissingArtifact(format!("{}: {e}", path.display())))?
+                    .file_type();
+                if kind.is_file()
+                    && !kind.is_symlink()
+                    && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+                {
+                    jars.push(path);
+                }
+            }
+            jars.sort();
+            for jar in jars {
+                let metadata = Metadata::from_jar(&jar).map_err(PlanError::MissingArtifact)?;
+                artifacts.push(ModArtifact {
+                    id: metadata.id.clone(),
+                    version: metadata.version.clone(),
+                    jar: profile_path(profile_root, &jar)?,
+                    // Fabric Loader extracts and loads nested jars from the original archive.
+                    nested_jars: Vec::new(),
+                    metadata,
+                });
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(PlanError::MissingArtifact(format!("{}: {error}", mod_directory.display()))),
+    }
     Ok(artifacts)
 }
 
@@ -234,6 +269,29 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].jar, "java-mods/example.jar");
         assert_eq!(found[0].nested_jars, ["java-mods/example.libraries/META-INF/jars/extra.jar"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovers_original_jars_in_an_imported_mrpack_profile() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("fabric-mrpack-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mods = root.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let jar = mods.join("betterend.jar");
+        let metadata = r#"{"schemaVersion":1,"id":"betterend","version":"26.302.2","depends":{"minecraft":"26.3","fabricloader":">=0.20.1","fabric-api":"*","bclib":"*","wover":"*"}}"#;
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        archive.start_file(crate::fabric::METADATA, zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(metadata.as_bytes()).unwrap();
+        archive.finish().unwrap();
+
+        let found = discover_mod_artifacts(&root).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "betterend");
+        assert_eq!(found[0].version, "26.302.2");
+        assert_eq!(found[0].jar, "mods/betterend.jar");
+        assert!(found[0].nested_jars.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
