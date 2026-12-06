@@ -60,9 +60,6 @@ public final class MedianFabricGameProvider implements GameProvider {
         }
         List<BuiltinMod> mods = new ArrayList<>();
         mods.add(builtin("minecraft", GAME_VERSION, null));
-        mods.add(builtin("fabric-api-base", "2.1.1", null));
-        mods.add(builtin("fabric-lifecycle-events-v1", "0.169.0+26.3", null));
-        mods.add(builtin("fabric-api", "0.169.0+26.3", null));
         return Collections.unmodifiableList(mods);
     }
 
