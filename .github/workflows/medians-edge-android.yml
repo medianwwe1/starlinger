@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: medians-edge-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   arm64-apk:
     runs-on: ubuntu-latest
