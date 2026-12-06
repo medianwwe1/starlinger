@@ -39,6 +39,7 @@ struct EmbeddedJvm {
     _libraries: Vec<Library>,
     probe_value: i32,
     fabric_started: bool,
+    fabric_mods_initialized: bool,
     fabric_tick_failed: bool,
 }
 
@@ -149,6 +150,7 @@ impl EmbeddedJvm {
             _libraries: libraries,
             probe_value,
             fabric_started: false,
+            fabric_mods_initialized: false,
             fabric_tick_failed: false,
         })
     }
@@ -272,6 +274,43 @@ pub fn start_and_launch_fabric(
     Ok(embedded.probe_value)
 }
 
+
+/// Invoke Fabric mod entrypoints once the Rust game engine has finished constructing.
+pub fn initialize_fabric_mods() -> Result<(), String> {
+    let Some(state) = JVM.get() else {
+        return Ok(());
+    };
+    let mut state = state
+        .lock()
+        .map_err(|_| "Embedded Java VM state is unavailable".to_owned())?;
+    let Some(embedded) = state.as_mut() else {
+        return Ok(());
+    };
+    if !embedded.fabric_started || embedded.fabric_mods_initialized {
+        return Ok(());
+    }
+
+    let mut env = embedded
+        .vm
+        .attach_current_thread()
+        .map_err(|error| format!("Cannot attach game thread for Fabric mod initialization: {error}"))?;
+    let result = env.call_static_method(
+        "io/github/medianwwe1/mediansedge/fabric/MedianFabricGameProvider",
+        "initializeMods",
+        "()V",
+        &[],
+    );
+    embedded.fabric_mods_initialized = true;
+    if let Err(error) = result {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        embedded.fabric_tick_failed = true;
+        return Err(format!("Fabric mod entrypoint initialization failed: {error}; further callbacks disabled"));
+    }
+    Ok(())
+}
 
 /// Dispatch Fabric API client tick events into the class loader initialized by Knot.
 pub fn fire_client_tick(start: bool, paused: bool) -> Result<(), String> {

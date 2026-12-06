@@ -40,13 +40,15 @@ def main():
         source = root / "src"
         classes = root / "classes"
         game = root / "game"
-        mods = game / "java-mods"
+        profile = game / "java-modpacks" / "smoke-profile"
+        mods = profile / "mods"
         for folder in (source / "test/mod", source / "test/mixin", classes, mods):
             folder.mkdir(parents=True, exist_ok=True)
 
         (source / "test/mod/LoaderSmokeMod.java").write_text(
             """package test.mod;
 import java.lang.reflect.Modifier;
+import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.Event;
@@ -74,6 +76,9 @@ public final class LoaderSmokeMod implements ModInitializer {
             throw new AssertionError("Java-to-Rust JNI bridge methods are missing", error);
         }
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
+        if (!Paths.get(System.getProperty("fabric.modsFolder")).equals(
+                Paths.get(System.getProperty("median.fabric.gameDir")).resolve("mods")))
+            throw new AssertionError("Fabric Loader did not use the selected profile's isolated mods folder");
         try {
             if (!Modifier.isPublic(FabricApiTestTarget.class.getDeclaredMethod("hidden").getModifiers()))
                 throw new AssertionError("Access Widener was not applied");
@@ -142,6 +147,7 @@ public final class LoaderSmokeMod implements ModInitializer {
         if (order.size() != 2 || !order.contains("early") || !order.contains("default"))
             throw new AssertionError("Fabric event phase cycle handling broke dispatch");
 
+        System.setProperty("median.fabric.smoke.initialized", "yes");
         System.out.println("MEDIAN_FABRIC_SMOKE_OK");
     }
 }
@@ -165,12 +171,29 @@ public abstract class TargetMixin {
 """,
             encoding="utf-8",
         )
+        (source / "RuntimeSmokeLauncher.java").write_text(
+            """import net.fabricmc.loader.impl.launch.knot.KnotClient;
+import io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider;
+public final class RuntimeSmokeLauncher {
+    public static void main(String[] args) {
+        KnotClient.main(args);
+        if (System.getProperty("median.fabric.smoke.initialized") != null)
+            throw new AssertionError("Fabric entrypoints ran before the Rust engine-ready signal");
+        MedianFabricGameProvider.initializeMods();
+        if (!"yes".equals(System.getProperty("median.fabric.smoke.initialized")))
+            throw new AssertionError("Fabric entrypoints did not run after the engine-ready signal");
+    }
+}
+""",
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 str(javac), "--release", "8", "-encoding", "UTF-8",
                 "-classpath", classpath, "-d", str(classes),
                 str(source / "test/mod/LoaderSmokeMod.java"),
                 str(source / "test/mixin/TargetMixin.java"),
+                str(source / "RuntimeSmokeLauncher.java"),
             ],
             check=True,
         )
@@ -209,7 +232,7 @@ public abstract class TargetMixin {
 
         command = [
             str(java),
-            f"-Dmedian.fabric.gameDir={game}",
+            f"-Dmedian.fabric.gameDir={profile}",
             f"-Dmedian.fabric.providerJar={RUNTIME / 'median-edge-fabric-provider.jar'}",
             f"-Dmedian.fabric.gameVersion={GAME_VERSION}",
             "-Dfabric.skipMcProvider=true",
@@ -219,7 +242,7 @@ public abstract class TargetMixin {
             "-Dfabric.side=client",
             "-cp",
             classpath,
-            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "RuntimeSmokeLauncher",
         ]
         result = subprocess.run(command, text=True, capture_output=True, timeout=90)
         output = result.stdout + "\n" + result.stderr
