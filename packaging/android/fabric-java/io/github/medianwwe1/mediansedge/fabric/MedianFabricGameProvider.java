@@ -142,12 +142,15 @@ public final class MedianFabricGameProvider implements GameProvider {
     @Override
     public void initialize(FabricLauncher launcher) {
         try {
-            Files.createDirectories(gameDirectory.resolve("java-mods"));
+            Path modrinthMods = gameDirectory.resolve("mods");
+            Path importedMods = gameDirectory.resolve("java-mods");
+            Path modDirectory = Files.isDirectory(modrinthMods) ? modrinthMods : importedMods;
+            Files.createDirectories(modDirectory);
             Files.createDirectories(gameDirectory.resolve("config"));
+            System.setProperty("fabric.modsFolder", modDirectory.toString());
         } catch (Exception error) {
             throw new IllegalStateException("Could not prepare the Fabric profile directories", error);
         }
-        System.setProperty("fabric.modsFolder", gameDirectory.resolve("java-mods").toString());
         System.setProperty(SystemProperties.GAME_VERSION, GAME_VERSION);
         launcher.addToClassPath(providerJar);
     }
