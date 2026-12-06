@@ -50,6 +50,7 @@ jobs:
           cargo test -p sunrise-mod-package --lib fabric
           cargo test -p sunrise-mod-package --lib fabric_transform
           cargo test -p sunrise-mod-package --lib fabric_preflight
+          cargo test -p sunrise-mod-package --lib java_classpath
           cargo test -p sunrise-mod-package --lib mrpack
           cargo test -p sunrise-port-pack --lib inspect_code_tests
           cargo test -p sunrise-client --lib lists_and_removes_only_valid_modrinth_profiles
