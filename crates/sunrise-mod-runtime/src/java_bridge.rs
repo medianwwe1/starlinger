@@ -685,6 +685,50 @@ pub fn entity_visual_effects(
     Ok(Some(profile.effects_for(event)))
 }
 
+/// Typed Java world-generation data made available to the engine adapters after mod readiness.
+#[derive(Clone, Debug, PartialEq)]
+pub enum JavaWorldgenRegistration {
+    Biome(crate::worldgen_runtime::JavaBiomeDefinition),
+    Dimension(crate::worldgen_runtime::JavaDimensionDefinition),
+    ChunkGenerator(crate::worldgen_runtime::JavaChunkGeneratorDefinition),
+    OreFeature(crate::worldgen_runtime::JavaOreDefinition),
+}
+
+/// Return an owned snapshot of validated world-generation registrations from ready Java mods.
+/// Registrations remain private while a mod is still starting, and failed/stopped mods are excluded.
+pub fn java_worldgen_snapshot() -> Result<Vec<(String, JavaWorldgenRegistration)>, BridgeError> {
+    let hosts = HOSTS.lock().map_err(|_| BridgeError::RegistryPoisoned)?;
+    let mut snapshot = Vec::new();
+    for (owner, host) in hosts.iter() {
+        if host.state() != Lifecycle::Ready {
+            continue;
+        }
+        for registration in host.registrations() {
+            let typed = match registration.kind {
+                RegistryKind::Biome => JavaWorldgenRegistration::Biome(
+                    serde_json::from_value(registration.definition)
+                        .map_err(|error| BridgeError::InvalidCommand(format!("invalid stored Java biome: {error}")))?,
+                ),
+                RegistryKind::Dimension | RegistryKind::DimensionType => JavaWorldgenRegistration::Dimension(
+                    serde_json::from_value(registration.definition)
+                        .map_err(|error| BridgeError::InvalidCommand(format!("invalid stored Java dimension: {error}")))?,
+                ),
+                RegistryKind::ChunkGenerator => JavaWorldgenRegistration::ChunkGenerator(
+                    serde_json::from_value(registration.definition)
+                        .map_err(|error| BridgeError::InvalidCommand(format!("invalid stored Java chunk generator: {error}")))?,
+                ),
+                RegistryKind::WorldgenFeature => JavaWorldgenRegistration::OreFeature(
+                    serde_json::from_value(registration.definition)
+                        .map_err(|error| BridgeError::InvalidCommand(format!("invalid stored Java ore feature: {error}")))?,
+                ),
+                _ => continue,
+            };
+            snapshot.push((owner.clone(), typed));
+        }
+    }
+    Ok(snapshot)
+}
+
 /// End a Java mod's bridge session and discard its transient events.
 pub fn stop_mod(mod_id: &str) -> bool {
     HOSTS.lock().map(|mut hosts| hosts.remove(mod_id).is_some()).unwrap_or(false)
