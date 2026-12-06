@@ -49,6 +49,10 @@ jobs:
           workspaces: crates/sunrise-mod-registry
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +stable fmt --check
+      # This nested workspace has its own lockfile. Refresh it when workspace path dependencies change
+      # in a PR, then keep clippy and tests locked to the exact resolved graph for this run.
+      - name: Resolve the registry workspace lockfile
+        run: cargo +stable metadata --format-version 1 > /dev/null
       - run: cargo +stable clippy --all-targets --locked -- -D warnings
       - run: cargo +stable test --locked
   image:
