@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "target" / "android" / "fabric-runtime"
+GAME_VERSION = os.environ.get("MEDIAN_FABRIC_GAME_VERSION", "26.3")
 JARS = [
     "fabric-loader.jar",
     "median-edge-fabric-provider.jar",
@@ -180,7 +181,7 @@ public abstract class TargetMixin {
             "mixins": ["median-fabric-smoke.mixins.json"],
             "accessWidener": "median-fabric-smoke.accesswidener",
             "depends": {
-                "minecraft": "26.3",
+                "minecraft": GAME_VERSION,
                 "fabricloader": ">=0.20.1",
             },
         }
@@ -188,7 +189,7 @@ public abstract class TargetMixin {
             "required": True,
             "minVersion": "0.8.7",
             "package": "test.mixin",
-            "compatibilityLevel": "JAVA_25",
+            "compatibilityLevel": "JAVA_21" if GAME_VERSION == "1.21.1" else "JAVA_25",
             "mixins": ["TargetMixin"],
             "injectors": {"defaultRequire": 1},
         }
@@ -207,7 +208,7 @@ public abstract class TargetMixin {
             str(java),
             f"-Dmedian.fabric.gameDir={game}",
             f"-Dmedian.fabric.providerJar={RUNTIME / 'median-edge-fabric-provider.jar'}",
-            "-Dmedian.fabric.gameVersion=26.3",
+            f"-Dmedian.fabric.gameVersion={GAME_VERSION}",
             "-Dfabric.skipMcProvider=true",
             "-Dfabric.gameMappingNamespace=named",
             "-Dfabric.runtimeMappingNamespace=named",
@@ -224,7 +225,7 @@ public abstract class TargetMixin {
             raise SystemExit(
                 f"Fabric Loader smoke test failed with exit code {result.returncode}"
             )
-        print("Fabric Loader, GameProvider, Mixin, Access Widener and Fabric API base event smoke test passed")
+        print(f"Fabric Loader, GameProvider ({GAME_VERSION}), Mixin, Access Widener and Fabric API base event smoke test passed")
 
 
 if __name__ == "__main__":

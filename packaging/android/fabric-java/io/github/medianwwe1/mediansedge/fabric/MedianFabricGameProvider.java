@@ -27,7 +27,17 @@ import net.fabricmc.loader.impl.util.Arguments;
 import net.fabricmc.loader.impl.util.SystemProperties;
 
 public final class MedianFabricGameProvider implements GameProvider {
-    private static final String GAME_VERSION = "26.3";
+    private static final String GAME_VERSION = resolveGameVersion();
+
+    private static String resolveGameVersion() {
+        String configured = System.getProperty("median.fabric.gameVersion", "26.3").trim();
+        if (!configured.equals("26.3") && !configured.equals("1.21.1")) {
+            throw new IllegalArgumentException(
+                    "Unsupported Median's Edge Fabric game profile " + configured
+                            + "; supported profile targets are 26.3 and 1.21.1");
+        }
+        return configured;
+    }
     private static volatile ClassLoader fabricClassLoader;
     private Path gameDirectory;
     private Path providerJar;
