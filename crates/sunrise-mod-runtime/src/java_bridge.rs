@@ -864,6 +864,21 @@ mod java_worldgen_snapshot_tests {
         start_mod(&id).unwrap();
         let commands = [
             GuestCommand::Register {
+                kind: RegistryKind::Block,
+                id: format!("{id}:stone"),
+                definition: serde_json::json!({"id":format!("{id}:stone")}),
+            },
+            GuestCommand::Register {
+                kind: RegistryKind::Block,
+                id: format!("{id}:deep_stone"),
+                definition: serde_json::json!({"id":format!("{id}:deep_stone")}),
+            },
+            GuestCommand::Register {
+                kind: RegistryKind::Block,
+                id: format!("{id}:tin_ore_block"),
+                definition: serde_json::json!({"id":format!("{id}:tin_ore_block")}),
+            },
+            GuestCommand::Register {
                 kind: RegistryKind::Biome,
                 id: format!("{id}:ashen"),
                 definition: serde_json::json!({
