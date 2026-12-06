@@ -62,7 +62,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   apk:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'median-edge-fabric-cross-version-1211' || matrix.abi == 'arm64-v8a'
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'median-edge-fabric-cross-version-1211'
     strategy:
       fail-fast: false
       matrix:
