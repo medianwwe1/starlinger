@@ -54,12 +54,21 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import io.github.medianwwe1.mediansedge.fabric.FabricApiTestTarget;
 import io.github.medianwwe1.mediansedge.fabric.MedianFabricGameProvider;
 import net.minecraft.resources.Identifier;
+import io.github.juanluci.starling.JavaModBridge;
 public final class LoaderSmokeMod implements ModInitializer {
     public interface PhaseListener { void call(); }
     public interface DecisionListener { boolean allow(); }
     public interface UntilListener { String call(); }
     public interface ChainListener { int apply(int value, int increment); }
     public void onInitialize() {
+        if (!JavaModBridge.class.getName().equals("io.github.juanluci.starling.JavaModBridge"))
+            throw new AssertionError("Java-to-Rust bridge class is missing from the embedded runtime");
+        try {
+            JavaModBridge.class.getDeclaredMethod("nativeCommand", String.class, String.class);
+            JavaModBridge.class.getDeclaredMethod("nativePollEvent", String.class);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError("Java-to-Rust JNI bridge methods are missing", error);
+        }
         if (FabricApiTestTarget.value() != 42) throw new AssertionError("Mixin transformation did not run");
         try {
             if (!Modifier.isPublic(FabricApiTestTarget.class.getDeclaredMethod("hidden").getModifiers()))
