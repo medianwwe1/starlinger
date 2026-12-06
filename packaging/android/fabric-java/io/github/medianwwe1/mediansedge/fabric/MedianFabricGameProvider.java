@@ -31,10 +31,10 @@ public final class MedianFabricGameProvider implements GameProvider {
 
     private static String resolveGameVersion() {
         String configured = System.getProperty("median.fabric.gameVersion", "26.3").trim();
-        if (!configured.equals("26.3") && !configured.equals("1.21.1")) {
+        if (!configured.equals("26.3") && !configured.equals("1.21.1") && !configured.equals("1.20.1")) {
             throw new IllegalArgumentException(
                     "Unsupported Median's Edge Fabric game profile " + configured
-                            + "; supported profile targets are 26.3 and 1.21.1");
+                            + "; supported profile targets are 26.3, 1.21.1 and 1.20.1");
         }
         return configured;
     }

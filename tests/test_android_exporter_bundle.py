@@ -138,7 +138,7 @@ class ExporterBundle(unittest.TestCase):
                 path.write_bytes(b'original fixture')
             out = root / 'out'
             out.mkdir()
-            with patch.object(apk, 'ROOT', root), patch.object(apk, 'HERE', root / 'packaging/android'), patch.object(apk, 'run'):
+            with patch.object(apk, 'ROOT', root), patch.object(apk, 'HERE', root / 'packaging/android'), patch.object(apk, 'run'), patch.object(apk, 'fabric_runtime'):
                 folder = apk.assets(out)
             with zipfile.ZipFile(folder / 'prepare-kit.zip') as archive:
                 classes = {n for n in archive.namelist() if n.startswith('exporters/')}

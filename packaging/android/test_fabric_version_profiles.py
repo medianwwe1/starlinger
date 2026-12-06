@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = ROOT / "packaging" / "android" / "test_fabric_runtime.py"
-VERSIONS = ("26.3", "1.21.1")
+VERSIONS = ("26.3", "1.21.1", "1.20.1")
 
 
 def main():

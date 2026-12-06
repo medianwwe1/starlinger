@@ -234,11 +234,15 @@ pub fn start_and_launch_fabric(
     classpath: &[PathBuf],
     game_dir: &Path,
     provider_jar: &Path,
+    game_version: &str,
 ) -> Result<i32, String> {
+    if !matches!(game_version, "26.3" | "1.21.1" | "1.20.1") {
+        return Err(format!("Unsupported Fabric game profile: {game_version}"));
+    }
     let properties = vec![
         format!("-Dmedian.fabric.gameDir={}", game_dir.display()),
         format!("-Dmedian.fabric.providerJar={}", provider_jar.display()),
-        "-Dmedian.fabric.gameVersion=26.3".to_owned(),
+        format!("-Dmedian.fabric.gameVersion={game_version}"),
         "-Dfabric.skipMcProvider=true".to_owned(),
         "-Dfabric.gameMappingNamespace=named".to_owned(),
         "-Dfabric.runtimeMappingNamespace=named".to_owned(),

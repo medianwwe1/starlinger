@@ -62,6 +62,9 @@ public final class LoaderSmokeMod implements ModInitializer {
     public interface UntilListener { String call(); }
     public interface ChainListener { int apply(int value, int increment); }
     public void onInitialize() {
+        if (!System.getProperty("median.fabric.gameVersion").equals(
+                new MedianFabricGameProvider().getRawGameVersion()))
+            throw new AssertionError("Fabric GameProvider did not expose the selected Minecraft profile version");
         if (!JavaModBridge.class.getName().equals("io.github.juanluci.starling.JavaModBridge"))
             throw new AssertionError("Java-to-Rust bridge class is missing from the embedded runtime");
         try {
@@ -189,7 +192,7 @@ public abstract class TargetMixin {
             "required": True,
             "minVersion": "0.8.7",
             "package": "test.mixin",
-            "compatibilityLevel": "JAVA_21" if GAME_VERSION == "1.21.1" else "JAVA_25",
+            "compatibilityLevel": "JAVA_17" if GAME_VERSION == "1.20.1" else "JAVA_21" if GAME_VERSION == "1.21.1" else "JAVA_25",
             "mixins": ["TargetMixin"],
             "injectors": {"defaultRequire": 1},
         }

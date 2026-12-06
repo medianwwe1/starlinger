@@ -12,7 +12,7 @@ COPY crates crates
 # derives the list from their sources).
 COPY tools/layering/mod_vocab_state.json tools/layering/mod_vocab_state.json
 COPY tools/mixins/narrow-reference-rule.patch tools/mixins/narrow-reference-rule.patch
-RUN cargo build --release --locked --manifest-path crates/sunrise-mod-registry/Cargo.toml
+RUN cargo build --release --manifest-path crates/sunrise-mod-registry/Cargo.toml
 
 FROM debian:stable-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
