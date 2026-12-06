@@ -714,3 +714,70 @@ mod registry_tests {
         assert!(matches!(poll_guest_event(&id), Err(BridgeError::HostNotFound(_))));
     }
 }
+
+
+#[cfg(test)]
+mod java_worldgen_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn ready_java_worldgen_registrations_are_exported_as_owned_typed_data() {
+        let id = format!("worldgen{}", std::process::id());
+        let _ = stop_mod(&id);
+        start_mod(&id).unwrap();
+        let commands = [
+            GuestCommand::Register {
+                kind: RegistryKind::Biome,
+                id: format!("{id}:ashen"),
+                definition: serde_json::json!({
+                    "id":format!("{id}:ashen"),"temperature":0.2,"downfall":0.1,
+                    "precipitation":false,"effects":{}
+                }),
+            },
+            GuestCommand::Register {
+                kind: RegistryKind::ChunkGenerator,
+                id: format!("{id}:noise"),
+                definition: serde_json::json!({
+                    "id":format!("{id}:noise"),"kind":"noise","base_height":72,
+                    "height_amplitude":20.0,"noise_scale":0.02,
+                    "surface_block":format!("{id}:stone"),
+                    "subsurface_block":format!("{id}:deep_stone")
+                }),
+            },
+            GuestCommand::Register {
+                kind: RegistryKind::Dimension,
+                id: format!("{id}:underworld"),
+                definition: serde_json::json!({
+                    "id":format!("{id}:underworld"),"min_y":-64,"height":384,
+                    "logical_height":384,"sea_level":32,"coordinate_scale":1.0,
+                    "has_skylight":false,"has_ceiling":true,"ambient_light":0.1,
+                    "biome_source":{"kind":"fixed","biome":format!("{id}:ashen")},
+                    "generator":format!("{id}:noise")
+                }),
+            },
+            GuestCommand::Register {
+                kind: RegistryKind::WorldgenFeature,
+                id: format!("{id}:tin_ore"),
+                definition: serde_json::json!({
+                    "id":format!("{id}:tin_ore"),"block":format!("{id}:tin_ore_block"),
+                    "replaces":format!("{id}:stone"),"vein_size":8,
+                    "attempts_per_chunk":6,"min_y":-32,"max_y":64,
+                    "distribution":"triangular"
+                }),
+            },
+        ];
+        for command in commands {
+            command_mod(&id, serde_json::to_string(&command).unwrap().as_bytes()).unwrap();
+        }
+        assert!(java_worldgen_snapshot().unwrap().iter().all(|(owner, _)| owner != &id));
+        command_mod(&id, br#"{"type":"ready"}"#).unwrap();
+        let snapshot = java_worldgen_snapshot().unwrap();
+        let mine = snapshot.iter().filter(|(owner, _)| owner == &id).collect::<Vec<_>>();
+        assert_eq!(mine.len(), 4);
+        assert!(mine.iter().any(|(_, item)| matches!(item, JavaWorldgenRegistration::Biome(value) if value.id == format!("{id}:ashen"))));
+        assert!(mine.iter().any(|(_, item)| matches!(item, JavaWorldgenRegistration::Dimension(value) if value.generator == format!("{id}:noise"))));
+        assert!(mine.iter().any(|(_, item)| matches!(item, JavaWorldgenRegistration::ChunkGenerator(value) if value.id == format!("{id}:noise"))));
+        assert!(mine.iter().any(|(_, item)| matches!(item, JavaWorldgenRegistration::OreFeature(value) if value.id == format!("{id}:tin_ore"))));
+        assert!(stop_mod(&id));
+    }
+}
