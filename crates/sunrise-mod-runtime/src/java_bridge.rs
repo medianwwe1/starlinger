@@ -139,6 +139,11 @@ impl BridgeHost {
     /// Registrations may arrive in any order, so this is checked at the readiness boundary.
     fn validate_worldgen_dependencies(&self) -> Result<(), BridgeError> {
         let require = |source: &str, kind: RegistryKind, target: &str| {
+            // Vanilla and dependency-mod namespaces are resolved by the combined game registry;
+            // only this host's own namespace can be checked against its private registration map.
+            if target.split_once(':').is_some_and(|(namespace, _)| namespace != self.mod_id) {
+                return Ok(());
+            }
             if self.registrations.contains_key(&(kind, target.to_owned())) {
                 Ok(())
             } else {
