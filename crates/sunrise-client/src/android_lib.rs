@@ -89,13 +89,48 @@ fn start(startup: sunrise_client::entry::Startup) {
 fn start_java_mod_runtime() {
     use std::path::PathBuf;
 
-    let profile = match std::env::current_dir() {
+    let game_directory = match std::env::current_dir() {
         Ok(path) => path,
         Err(error) => {
-            log::warn!("Java runtime: cannot resolve the active profile: {error}");
+            log::warn!("Java runtime: cannot resolve the active game directory: {error}");
             return;
         }
     };
+    let profile = match std::fs::read_to_string(game_directory.join("active-java-modpack.txt")) {
+        Ok(value) => {
+            let id = value.trim();
+            if id.is_empty()
+                || id.len() > 96
+                || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+            {
+                log::error!("Java runtime: active modpack marker contains an invalid profile ID");
+                return;
+            }
+            let root = game_directory.join("java-modpacks");
+            let root_metadata = match std::fs::symlink_metadata(&root) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => metadata,
+                _ => {
+                    log::error!("Java runtime: active modpack folder is missing or unsafe");
+                    return;
+                }
+            };
+            let _ = root_metadata;
+            let selected = root.join(id);
+            match std::fs::symlink_metadata(&selected) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => selected,
+                _ => {
+                    log::error!("Java runtime: active modpack profile {id} is missing or unsafe");
+                    return;
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => game_directory.clone(),
+        Err(error) => {
+            log::error!("Java runtime: cannot read active modpack selection: {error}");
+            return;
+        }
+    };
+    log::info!("Java runtime: resolving Fabric mods from {}", profile.display());
     let artifacts = match sunrise_mod_package::java_classpath::discover_mod_artifacts(&profile) {
         Ok(artifacts) => artifacts,
         Err(error) => {
