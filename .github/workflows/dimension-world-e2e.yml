@@ -47,9 +47,9 @@ jobs:
           fi
           free -h
       - name: Test native dimension registration
-        run: RUST_TEST_THREADS=2 cargo +stable test --locked -p sunrise-client --lib native_dimensions
+        run: RUST_TEST_THREADS=2 cargo +stable test -p sunrise-client --lib native_dimensions
       - name: Compile the native dimension game fixture
-        run: cargo +stable check --locked -p sunrise-mod-dimension-game
+        run: cargo +stable check -p sunrise-mod-dimension-game
   dimensions-e2e:
     name: Real-game dimension and world lifecycle E2E
     if: github.event_name == 'workflow_dispatch'
