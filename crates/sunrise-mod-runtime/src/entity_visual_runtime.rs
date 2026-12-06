@@ -95,6 +95,7 @@ impl CustomEntityModel {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct CustomEntityAnimation {
     pub id: String,
+    pub model: String,
     pub duration_ticks: f32,
     #[serde(default)]
     pub looping: bool,
@@ -131,7 +132,7 @@ impl Default for BonePose {
 
 impl CustomEntityAnimation {
     pub fn validate(&self, namespace: &str, model: &CustomEntityModel) -> Result<(), String> {
-        if !valid_id(&self.id, namespace) { return Err("animation id must belong to the registering mod".into()); }
+        if !valid_id(&self.id, namespace) || !valid_id(&self.entity, namespace) || self.model != model.id { return Err("animation id or model reference is invalid".into()); }
         if !in_range(self.duration_ticks, 0.001, 1_000_000.0) || self.tracks.is_empty() || self.tracks.len() > model.bones.len() {
             return Err("animation duration or track count is invalid".into());
         }
@@ -258,6 +259,7 @@ pub struct EntityVisualBinding {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct EntityVisualProfile {
     pub id: String,
+    pub entity: String,
     pub model: String,
     #[serde(default)]
     pub animations: BTreeMap<String, String>,
@@ -327,7 +329,7 @@ mod tests {
     fn samples_animation_tracks_with_interpolation_and_looping() {
         let m = model();
         let animation = CustomEntityAnimation {
-            id: "example:walk".into(), duration_ticks: 10.0, looping: true,
+            id: "example:walk".into(), model: "example:brute_model".into(), duration_ticks: 10.0, looping: true,
             tracks: vec![BoneAnimationTrack { bone: "head".into(), keyframes: vec![
                 AnimationKeyframe { time: 0.0, translation: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3] },
                 AnimationKeyframe { time: 10.0, translation: [0.0, 2.0, 0.0], rotation: [0.0, 30.0, 0.0], scale: [1.0; 3] },
@@ -346,10 +348,10 @@ mod tests {
         let sound = CustomSoundDefinition { id: "example:roar".into(), asset: "example:entity/roar".into(), category: SoundCategory::Hostile, volume: 1.0, pitch: 0.9, distance: 32.0 };
         particle.validate("example").unwrap(); sound.validate("example").unwrap();
         let m = model();
-        let animation = CustomEntityAnimation { id: "example:idle".into(), duration_ticks: 20.0, looping: true, tracks: vec![BoneAnimationTrack { bone: "root".into(), keyframes: vec![AnimationKeyframe { time: 0.0, translation: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3] }] }] };
+        let animation = CustomEntityAnimation { id: "example:idle".into(), model: "example:brute_model".into(), duration_ticks: 20.0, looping: true, tracks: vec![BoneAnimationTrack { bone: "root".into(), keyframes: vec![AnimationKeyframe { time: 0.0, translation: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3] }] }] };
         animation.validate("example", &m).unwrap();
         let profile = EntityVisualProfile {
-            id: "example:brute_visual".into(), model: m.id.clone(),
+            id: "example:brute_visual".into(), entity: "example:brute".into(), model: m.id.clone(),
             animations: BTreeMap::from([("idle".into(), animation.id.clone())]),
             bindings: vec![EntityVisualBinding { event: EntityVisualEvent::Hurt, effects: vec![
                 EntityVisualEffect::Particle { id: particle.id.clone(), count: 4 },

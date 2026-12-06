@@ -14,7 +14,7 @@ const MAX_QUEUED_EVENTS: usize = 256;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum RegistryKind {
-    Block, BlockState, Item, ItemGroup, Fluid, EntityType, EntityAttribute,
+    Block, BlockState, Item, ItemGroup, Fluid, EntityType, EntityVisualProfile, EntityAttribute,
     BlockEntityType, StatusEffect, Particle, Sound, SoundEvent, Biome,
     Dimension, DimensionType, ChunkGenerator, Carver, Structure, StructurePiece,
     StructureSet, WorldgenFeature, PlacementModifier, WorldPreset, Recipe,
@@ -162,6 +162,50 @@ impl BridgeHost {
                     return Err(BridgeError::ForeignNamespace { expected: self.mod_id.clone(), found: namespace });
                 }
                 let definition_id = match kind {
+                    RegistryKind::Model => {
+                        let value: crate::entity_visual_runtime::CustomEntityModel = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java entity model: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Animation => {
+                        let value: crate::entity_visual_runtime::CustomEntityAnimation = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java entity animation: {error}")))?;
+                        let model_value = self.registrations.get(&(RegistryKind::Model, value.model.clone()))
+                            .ok_or_else(|| BridgeError::InvalidCommand(format!("animation references unregistered model {}", value.model)))?;
+                        let model: crate::entity_visual_runtime::CustomEntityModel = serde_json::from_value(model_value.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+                        value.validate(&self.mod_id, &model).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Particle => {
+                        let value: crate::entity_visual_runtime::CustomParticleDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java particle: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::Sound | RegistryKind::SoundEvent => {
+                        let value: crate::entity_visual_runtime::CustomSoundDefinition = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java sound event: {error}")))?;
+                        value.validate(&self.mod_id).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
+                    RegistryKind::EntityVisualProfile => {
+                        let value: crate::entity_visual_runtime::EntityVisualProfile = serde_json::from_value(definition.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(format!("invalid Java entity visual profile: {error}")))?;
+                        if !self.registrations.contains_key(&(RegistryKind::EntityType, value.entity.clone())) {
+                            return Err(BridgeError::InvalidCommand(format!("visual profile references unregistered entity {}", value.entity)));
+                        }
+                        let model_value = self.registrations.get(&(RegistryKind::Model, value.model.clone()))
+                            .ok_or_else(|| BridgeError::InvalidCommand(format!("visual profile references unregistered model {}", value.model)))?;
+                        let model: crate::entity_visual_runtime::CustomEntityModel = serde_json::from_value(model_value.clone())
+                            .map_err(|error| BridgeError::InvalidCommand(error.to_string()))?;
+                        let animations = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Animation).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
+                        let particles = self.registrations.keys().filter(|(kind, _)| *kind == RegistryKind::Particle).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
+                        let sounds = self.registrations.keys().filter(|(kind, _)| matches!(kind, RegistryKind::Sound | RegistryKind::SoundEvent)).map(|(_, id)| id.clone()).collect::<BTreeSet<_>>();
+                        value.validate(&self.mod_id, &model, &animations, &particles, &sounds).map_err(BridgeError::InvalidCommand)?;
+                        value.id
+                    }
                     RegistryKind::EntityType => {
                         let value: crate::entity_ai::CustomEntityDefinition = serde_json::from_value(definition.clone())
                             .map_err(|error| BridgeError::InvalidCommand(format!("invalid custom entity definition: {error}")))?;
