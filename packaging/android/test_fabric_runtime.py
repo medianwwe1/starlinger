@@ -39,10 +39,11 @@ def main():
         root = Path(temporary)
         source = root / "src"
         classes = root / "classes"
+        launcher_classes = root / "launcher-classes"
         game = root / "game"
         profile = game / "java-modpacks" / "smoke-profile"
         mods = profile / "mods"
-        for folder in (source / "test/mod", source / "test/mixin", classes, mods):
+        for folder in (source / "test/mod", source / "test/mixin", classes, launcher_classes, mods):
             folder.mkdir(parents=True, exist_ok=True)
 
         (source / "test/mod/LoaderSmokeMod.java").write_text(
@@ -193,10 +194,18 @@ public final class RuntimeSmokeLauncher {
                 "-classpath", classpath, "-d", str(classes),
                 str(source / "test/mod/LoaderSmokeMod.java"),
                 str(source / "test/mixin/TargetMixin.java"),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                str(javac), "--release", "8", "-encoding", "UTF-8",
+                "-classpath", classpath, "-d", str(launcher_classes),
                 str(source / "RuntimeSmokeLauncher.java"),
             ],
             check=True,
         )
+        launch_classpath = os.pathsep.join([str(launcher_classes), classpath])
 
         metadata = {
             "schemaVersion": 1,
@@ -241,7 +250,7 @@ public final class RuntimeSmokeLauncher {
             "-Dfabric.defaultModDistributionNamespace=named",
             "-Dfabric.side=client",
             "-cp",
-            classpath,
+            launch_classpath,
             "RuntimeSmokeLauncher",
         ]
         result = subprocess.run(command, text=True, capture_output=True, timeout=90)
